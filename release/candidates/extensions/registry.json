@@ -3700,12 +3700,12 @@
       "description": "6 巢左轮：每局自选装 1-5 发，强制转轮，1/3 命、单局或三局两胜；AI 按金库上限配注，5 档策略，真实金币结算。好友联机 1v1（房主或公网权威）；4 人桌下一阶段接入。",
       "bundle": {
         "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/ext-roulette-0.2.3.piggyext",
-        "sha256": "e4f030fa8eb4af0a25e2acc9308edad8cdc263e501a3b87ecbdb1e7dbb8b4098"
+        "sha256": "0c54565485d8f186b8eda5556b30c8f65312739cfab11a8c8d44752fc789dd22"
       },
       "files": {
         "manifest.json": {
           "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/manifest.json",
-          "sha256": "105cd0151cfc8cda06fb1756ebaf73f09fd7c1acca0b2a2c0a9552f91b641c38"
+          "sha256": "f7c438021d2326cd57261a169daafcd1bfddb62dd7b0cfdda9dc822ba2c82db9"
         },
         "server.js": {
           "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/server.js",
@@ -3713,7 +3713,7 @@
         },
         "client.js": {
           "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/client.js",
-          "sha256": "d04ab1f8704f4145fe34e33edb94d001543a5c9126c9ddb45db591ca01cb5b7c"
+          "sha256": "faf770559da93df6c606cf13d19106789bf090593321851c1263e4cbb991bd18"
         },
         "assets/bullet-base-v4.webp": {
           "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/bullet-base-v4.webp",
@@ -3730,6 +3730,10 @@
         "assets/cylinder-v4.webp": {
           "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/cylinder-v4.webp",
           "sha256": "280e9e120bc8bc8f9011b89b8b27886d2b2c5e91421f46cd399f65f8a70bda5a"
+        },
+        "assets/duel-west.webp": {
+          "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/duel-west.webp",
+          "sha256": "581bd561ee5f45e22d89fdeaaadcf2d7aa13f7e172a7fb80c31ed5bf13e0a3a1"
         },
         "assets/revolver-smoke-3b.png": {
           "url": "https://github.com/CLICGGER-TYPES/dsh-piggy/releases/download/ext-roulette-0.2.3/revolver-smoke-3b.png",
