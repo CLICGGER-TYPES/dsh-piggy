@@ -77,18 +77,13 @@ export function settingsBlock(app, game, data) {
 
   const ai = app.el('div', 'rt-setting')
   ai.appendChild(app.el('span', 'rt-setting-label', 'AI'))
-  const select = app.el('select', 'rt-select')
-  select.setAttribute('aria-label', 'AI 策略')
+  const aiRow = app.el('div', 'rt-chips')
   AI_STRATEGIES.forEach(function (strategy) {
-    const option = app.el('option', null, strategy.label)
-    option.value = strategy.key
-    select.appendChild(option)
+    aiRow.appendChild(chip(app, strategy.label, s.ai === strategy.key, function () {
+      game.config({ ai: strategy.key })
+    }, { 'data-op': 'ai-' + strategy.key }))
   })
-  select.value = s.ai
-  select.addEventListener('change', function () {
-    game.config({ ai: select.value })
-  })
-  ai.appendChild(select)
+  ai.appendChild(aiRow)
   box.appendChild(ai)
 
   const vault = app.el('div', 'rt-setting rt-vault-line')

@@ -6,6 +6,7 @@
 
 import { passFee, ONLINE_STAKE_MAX, ONLINE_STAKE_MIN } from '../online.js'
 import { createOnlineSession } from './online-session.js'
+import { roomChannel } from './room-channel.js'
 
 const LOAD_MIN = 1
 const LOAD_MAX = 5
@@ -225,6 +226,11 @@ export function createOnline(deps) {
     session.sync()
   }
 
+  function copyInvite() {
+    const channel = roomChannel(app())
+    return channel && typeof channel.copy === 'function' ? channel.copy() : Promise.resolve({ ok: false })
+  }
+
   return {
     ui,
     sync,
@@ -232,6 +238,7 @@ export function createOnline(deps) {
     enterTable,
     back,
     refresh: session.refresh,
+    copyInvite,
     setSetting,
     createTable,
     arm,

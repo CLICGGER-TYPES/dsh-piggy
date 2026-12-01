@@ -16,12 +16,23 @@ const REPO_PATH = fileURLToPath(new URL('../../../', import.meta.url))
 const MANIFEST = JSON.parse(readFileSync(new URL('manifest.json', ROOT), 'utf8'))
 const GAME_VERSION = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).version
 
-/** 合并后扩展默认打开就是牌桌；设置直接在顶栏改，再点开始。 */
+/** 扩展默认打开就是牌桌入口；设置走单独一页，改完返回再点开始。 */
 function enterTable(m) {
   assert.ok(m.byClass('rt-table'), '默认就在牌桌')
   assert.equal(m.data.match, null, '进牌桌不自动开局')
-  const toggle = m.find('data-op', 'settings-toggle')
-  if (toggle && toggle.getAttribute('aria-expanded') === 'false') toggle.fire('click')
+}
+function openSettings(m) {
+  m.click('data-op', 'settings')
+  assert.ok(m.byClass('rt-settings-page'), '设置是单独一页')
+}
+function closeSettings(m) {
+  m.byClass('rt-back').fire('click')
+  assert.ok(m.byClass('rt-table'), '返回牌桌')
+}
+function setLoad(m, count) {
+  openSettings(m)
+  m.click('data-op', 'load-' + count)
+  closeSettings(m)
 }
 /** 中途退出走右上角「认输离开」，不再有大厅可回。 */
 function forfeit(m) {
@@ -50,6 +61,7 @@ test('manifest、素材和生成产物符合扩展契约', async () => {
     'bullet-side-v4.webp',
     'chip-v1.webp',
     'cylinder-v4.webp',
+    'duel-west.webp',
     'revolver-smoke-3b.png',
     'revolver-spun-2c.png',
     'revolver-v6.webp',
@@ -139,7 +151,7 @@ test('现有扩展宿主能加载 roulette，并读出 client.js、素材和真�
   }
 })
 
-test('面板：合并后直接到牌桌，设置摘要和右上角入口都在', () => {
+test('面板：入口只留一个设置按钮，好友联机/4人桌直接可见', () => {
   const m = mountRoulette()
   assert.ok(m.byClass('rt-table'), '默认打开就是牌桌')
   assert.match(m.text(), /AI 对战/)
@@ -148,17 +160,18 @@ test('面板：合并后直接到牌桌，设置摘要和右上角入口都在',
   for (const image of m.images()) {
     assert.match(image.src, /^\/dsh-piggy\/ext\/roulette\/assets\/[a-z0-9-]+\.(webp|png)$/)
   }
-  assert.match(m.text(), /命数 1/, '设置摘要直接露出命数')
-  assert.match(m.text(), /底注 1,000/)
-  assert.doesNotMatch(m.text(), /100,000/, '设置默认收起，展开后才露金库')
-  m.click('data-op', 'settings-toggle')
-  assert.match(m.text(), /100,000/)
+  assert.equal(m.find('data-op', 'settings-toggle'), null, '不再有设置摘要条')
+  assert.doesNotMatch(m.text(), /命数 1/, '入口不铺设置摘要')
+  assert.equal(m.find('data-op', 'more'), null, '入口不再用⋯菜单')
+  assert.ok(m.find('data-op', 'friend-mode'), '好友联机直接可见')
+  assert.equal(m.find('data-op', 'friend-mode').getAttribute('aria-disabled'), 'false')
+  assert.ok(m.find('data-op', 'four-mode'), '4 人桌直接可见')
+  assert.equal(m.find('data-op', 'four-mode').getAttribute('aria-disabled'), 'true')
+  assert.ok(m.find('data-op', 'settings'), '设置只有一个按钮')
 
-  m.click('data-op', 'more')
-  assert.match(m.text(), /好友联机/)
-  assert.match(m.text(), /4 人桌/)
-  assert.match(m.text(), /规则/)
-  assert.match(m.text(), /三局两胜/)
+  openSettings(m)
+  assert.match(m.text(), /命数/)
+  assert.match(m.text(), /100,000/)
   m.click('data-op', 'lives-3')
   assert.equal(m.data.settings.lives, 3)
   m.click('data-op', 'format-bestOf3')
@@ -168,6 +181,7 @@ test('面板：合并后直接到牌桌，设置摘要和右上角入口都在',
   m.click('data-op', 'stake-5000')
   assert.equal(m.data.settings.stake, 5000)
   assert.match(m.text(), /5,000/)
+  closeSettings(m)
 
   m.click('data-op', 'start')
   assert.equal(m.data.match.stage, 'arming')
@@ -178,10 +192,9 @@ test('面板：合并后直接到牌桌，设置摘要和右上角入口都在',
   assert.match(m.text(), /10,000/)
 })
 
-test('面板：旧大厅入口全部收进右上角，逐项可达', () => {
+test('面板：好友联机/4人桌/规则从入口直接可达', () => {
   const m = mountRoulette()
   // 好友联机：没有房间通道时先交给宿主开大窗口，不丢入口。
-  m.click('data-op', 'more')
   assert.ok(m.find('data-op', 'friend-mode'), '好友联机入口还在')
   assert.equal(m.find('data-op', 'friend-mode').getAttribute('aria-disabled'), 'false')
   // 4 人桌保留禁用态和说明。
@@ -189,8 +202,7 @@ test('面板：旧大厅入口全部收进右上角，逐项可达', () => {
   assert.equal(m.find('data-op', 'four-mode').getAttribute('aria-disabled'), 'true')
   m.click('data-op', 'four-mode')
   assert.match(m.text(), /4 人桌需要宿主房间接口/)
-  // 规则：从浮层进规则页，再回牌桌。
-  m.click('data-op', 'more')
+  // 规则：从入口进规则页，再回牌桌。
   m.click('data-op', 'rules')
   assert.match(m.text(), /左轮轮盘规则/)
   m.click('data-op', 'rules-back')
@@ -198,6 +210,11 @@ test('面板：旧大厅入口全部收进右上角，逐项可达', () => {
   assert.ok(m.byClass('rt-table'), '规则返回还是同一张牌桌')
   // 兜底的小字规则入口也还在。
   assert.ok(m.find('data-op', 'rules'))
+
+  const offline = mountRoulette()
+  offline.click('data-op', 'friend-mode')
+  assert.match(offline.text(), /还没联机/, '没联机不能进好友联机')
+  assert.equal(offline.byClass('rt-online'), null)
 })
 
 test('面板：装弹不转轮，按开始转才转并变成剩余子弹', () => {
@@ -217,46 +234,36 @@ test('面板：装弹不转轮，按开始转才转并变成剩余子弹', () =>
   m.runTimers(1)
   assert.equal(m.data.match.bullets.length, 1)
   assert.ok(['choice', 'ai'].includes(m.data.match.stage))
-  assert.equal(m.all('data-chamber').length, 6)
-  assert.equal(m.all('data-chamber').every(hole => hole.disabled === true), true, '装弹完成后弹孔不能再点')
+  assert.equal(m.all('data-chamber').length, 0, '转完切整枪，不再显示弹巢')
+  assert.notEqual(m.byClass('rt-duel'), null, '转完是整枪对峙')
 })
 
-test('面板：枪身图按转轮停稳、开枪后换图，装弹和换局回到静态底图', () => {
+test('面板：装弹只显示弹巢，转轮停稳后切整枪对峙并朝当前回合的人', () => {
   const m = mountRoulette()
-  enterTable(m)
-  assert.equal(m.find('data-gun-state', 'idle') !== null, true, '未开局用静态底图')
+  assert.equal(m.find('data-gun-state', 'idle') !== null, true, '入口用静态整枪图')
   assert.equal(m.find('data-gun-art', 'revolver-v6.webp') !== null, true)
 
   m.click('data-op', 'start')
-  assert.equal(m.find('data-gun-state', 'idle') !== null, true, '装弹阶段仍是静态底图')
+  assert.equal(m.find('data-gun-state', 'idle'), null, '进牌桌后不再显示上面的整枪图')
+  assert.equal(m.find('data-gun-art', 'revolver-v6.webp'), null)
+  assert.notEqual(m.byClass('rt-board'), null, '装弹阶段只留下面的弹巢')
 
   m.click('data-op', 'load-random')
   m.click('data-op', 'spin')
   m.runTimers(1)
-  assert.equal(m.find('data-gun-state', 'spun') !== null, true, '转轮停稳换 2c')
+  assert.notEqual(m.byClass('rt-duel'), null, '转轮停稳切整枪对峙')
+  assert.equal(m.find('data-gun-state', 'spun') !== null, true)
   assert.equal(m.find('data-gun-art', 'revolver-spun-2c.png') !== null, true)
-  assert.equal(m.find('data-gun-art', 'revolver-v6.webp'), null, '同一时刻只显示一张枪身图')
-
-  // 让这一枪打空，枪身进入「开枪后」；AI 回合也保持烟痕。
-  const match = m.data.match
-  match.stage = 'choice'
-  match.turn = 'you'
-  match.chamber = 0
-  match.bullets = [1]
-  m.sync()
-  m.click('data-op', 'shoot')
-  assert.equal(m.data.match.lastEvent, 'blank')
-  assert.equal(m.find('data-gun-state', 'spent') !== null, true, '开过枪换 3b')
-  assert.equal(m.find('data-gun-art', 'revolver-smoke-3b.png') !== null, true)
-  m.runTimers()
-  assert.equal(m.find('data-gun-state', 'spent') !== null, true, 'AI 回合仍显示烟痕')
+  assert.equal(m.byClass('rt-board'), null, '对峙时不再同时显示弹巢')
+  const you = m.data.match.turn === 'you'
+  assert.equal(m.byClass('rt-duel-' + (you ? 'you' : 'ai')) !== null, true, '枪口朝当前回合的人')
 })
 
 test('面板：装 1-5 发要点不同弹孔，一个孔一发，不自动转', () => {
   for (const count of [1, 2, 3, 4, 5]) {
     const m = mountRoulette()
     enterTable(m)
-    m.click('data-op', 'load-' + count)
+    setLoad(m, count)
     m.click('data-op', 'start')
     assert.equal(m.data.settings.loadCount, count)
     for (let index = 0; index < count; index += 1) m.find('data-chamber', String(index)).fire('click')
@@ -337,17 +344,18 @@ test('面板：玩家被回让后让枪按钮禁用，只能开枪', () => {
 test('面板：可切换 AI 策略', () => {
   const m = mountRoulette()
   enterTable(m)
-  const select = m.byClass('rt-select')
-  assert.ok(select, '设置里要有 AI 策略选择')
+  openSettings(m)
+  assert.ok(m.find('data-op', 'ai-bluff'), '设置里要有 AI 策略选择')
   assert.match(m.text(), /蒙特卡洛/)
-  select.value = 'bluff'
-  select.fire('change')
+  m.click('data-op', 'ai-bluff')
   assert.equal(m.data.settings.ai, 'bluff')
+  closeSettings(m)
 })
 
 test('面板：自定义底注校验范围，金币不足不开局', () => {
   const m = mountRoulette()
   enterTable(m)
+  openSettings(m)
   const input = m.byClass('rt-stake-input')
   assert.ok(input, '设置里要有自定义底注输入框')
   input.value = '2500'
@@ -358,6 +366,7 @@ test('面板：自定义底注校验范围，金币不足不开局', () => {
   m.click('data-op', 'stake-custom')
   assert.equal(m.data.settings.stake, 2500)
   assert.match(m.text(), /底注范围/)
+  closeSettings(m)
 
   const poor = mountRoulette({ coins: 50 })
   enterTable(poor)
@@ -450,12 +459,13 @@ test('面板：装弹数按孔位实时显示，子弹画进对应孔', () => {
   m.click('data-op', 'spin')
   m.runTimers()
   assert.notEqual(m.data.match.stage, 'arming')
+  assert.equal(m.allClass('rt-hole-bullet').length, 0, '转完以后不再显示子弹标记')
 })
 
 test('面板：五发点五个不同孔，每个孔一发；同孔再点取出；开始转提交孔位', () => {
   const m = mountRoulette()
   enterTable(m)
-  m.click('data-op', 'load-5')
+  setLoad(m, 5)
   m.click('data-op', 'start')
   for (const index of [0, 1, 2, 3, 4]) m.find('data-chamber', String(index)).fire('click')
   assert.match(m.text(), /5\/5 发/)

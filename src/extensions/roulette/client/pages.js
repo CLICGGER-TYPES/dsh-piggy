@@ -5,8 +5,11 @@
  */
 
 import { CHAMBER_X, CHAMBER_Y, LOAD_MAX, LOAD_MIN, money } from './game.js'
-import { renderMore, renderSettingsBar, renderTop } from './topbar.js'
-import { action, assetImage, chip, footer, pageHead } from './ui.js'
+import { renderDuel, renderGun } from './gun-view.js'
+import { roomChannel } from './room-channel.js'
+import { settingsBlock } from './settings.js'
+import { renderMore, renderTop } from './topbar.js'
+import { action, assetImage, chip, footer, modeRow, pageHead } from './ui.js'
 
 function lifeDots(app, count, max) {
   const lives = app.el('span', 'rt-lives')
@@ -30,42 +33,6 @@ export function renderLives(app, data, opponentName) {
   you.appendChild(app.el('b', null, '你'))
   row.appendChild(you)
   return row
-}
-
-/**
- * 牌桌顶部的整枪状态图。三张图同一画布：revolver-v6 是静态底图，
- * 转轮停稳换成带薄荷弧光的 2c，开过枪换成带烟痕的 3b；弹巢特写
- * cylinder-v4 仍在下面做可点底图，两者互不替代。
- */
-const GUN_ART = {
-  idle: { asset: 'revolver-v6.webp', label: '转轮前', note: '弹巢未转' },
-  spun: { asset: 'revolver-spun-2c.png', label: '转轮已停', note: '下一枪未知' },
-  spent: { asset: 'revolver-smoke-3b.png', label: '已开枪', note: '弹巢留烟' },
-}
-
-/** 只看本局进度，不读子弹位置：装弹中→底图，停轮→2c，本局开过枪→3b。 */
-export function gunState(game, match) {
-  if (match === null || match.stage === 'arming' || match.stage === 'idle') return 'idle'
-  if (match.round > 0 && game.ui.firedRound === match.round) return 'spent'
-  return 'spun'
-}
-
-export function renderGun(app, game, data) {
-  const match = data.match
-  const state = gunState(game, match)
-  const art = GUN_ART[state]
-  const stage = app.el('div', 'rt-gun-strip rt-gun-' + state)
-  stage.setAttribute('data-gun-state', state)
-  stage.setAttribute('role', 'img')
-  stage.setAttribute('aria-label', '枪身状态：' + (match === null ? '准备开局' : art.label) + '，' + (match === null ? '选装弹后开始' : art.note))
-  const img = assetImage(app, art.asset, 'rt-gun-strip-img')
-  img.setAttribute('data-gun-art', art.asset)
-  stage.appendChild(img)
-  const tag = app.el('div', 'rt-gun-tag')
-  tag.appendChild(app.el('b', null, match === null ? '准备开局' : art.label))
-  tag.appendChild(app.el('span', null, match === null ? '选装弹后开始' : art.note))
-  stage.appendChild(tag)
-  return stage
 }
 
 export function renderMeta(app, data) {
@@ -103,8 +70,8 @@ export function renderBoard(app, game, data, canArm) {
   const wrap = app.el('div', 'rt-cyl-wrap' + (ui.spinning ? ' rt-cyl-spin' : rotated ? ' rt-cyl-rotated' : '') + (ui.spinHide ? ' rt-cyl-hide-bullets' : ''))
   wrap.appendChild(assetImage(app, 'cylinder-v4.webp', 'rt-cyl'))
   const holes = Array.isArray(ui.holes) ? ui.holes : []
-  // 转完之后保留已装孔位，子弹标记画在孔内，跟着整个弹巢一起转；下一局装弹/其它动作清空。
-  const shown = match !== null && match.stage === 'arming' ? holes : (Array.isArray(ui.armedHoles) ? ui.armedHoles : [])
+  // 只有装弹阶段把子弹画进孔里；转轮停下来以后不再显示任何子弹标记。
+  const shown = match !== null && match.stage === 'arming' ? holes : []
   const armed = canArm !== false && match !== null && match.stage === 'arming' && !ui.spinning
   for (let index = 0; index < 6; index += 1) {
     const hole = app.button('rt-hole', {
@@ -127,13 +94,15 @@ export function renderBoard(app, game, data, canArm) {
   board.appendChild(app.el('div', 'rt-flash'))
   if (match && match.stage !== 'roundOver') {
     const badge = app.el('div', 'rt-ammo rt-board-ammo')
-    badge.appendChild(assetImage(app, 'bullet-side-v4.webp', 'rt-ammo-icon'))
     if (match.stage === 'arming') {
+      badge.appendChild(assetImage(app, 'bullet-side-v4.webp', 'rt-ammo-icon'))
       badge.appendChild(app.el('b', null, String(holes.length)))
       badge.appendChild(app.el('span', null, '/ ' + match.bulletCount + ' 发'))
     } else {
+      // 转完以后只报剩余数量，不再画子弹，避免玩家以为能看见子弹位置。
+      badge.appendChild(app.el('span', null, '剩'))
       badge.appendChild(app.el('b', null, String(match.bulletsLeft)))
-      badge.appendChild(app.el('span', null, '/ ' + match.bulletCount + ' 发'))
+      badge.appendChild(app.el('span', null, '发'))
     }
     board.appendChild(badge)
   }
@@ -142,7 +111,7 @@ export function renderBoard(app, game, data, canArm) {
 
 function statusText(match) {
   if (match === null) return '选择设置后开始对局。'
-  if (match.stage === 'arming') return '点弹孔装弹，一个孔一发；本局 ' + match.bulletCount + ' 发，装满后按「开始转」。'
+  if (match.stage === 'arming') return '本局 ' + match.bulletCount + ' 发；装满后按「开始转」。'
   if (match.stage === 'ai') {
     if (match.mustShoot === 'ai') return 'AI 被回让，必须开枪…'
     if (match.passBy === 'you') return '你已让枪，等 AI 决定。'
@@ -276,17 +245,60 @@ function renderDock(app, game, data) {
   return dock
 }
 
+/** 好友联机必须真的在房间里；没联机只提示，不进入联机页。 */
+function openFriend(app, game) {
+  const room = roomChannel(app)
+  if (room === null || typeof room.status !== 'function') {
+    game.notify('还没联机，先去主面板「联机」建房/加入')
+    return
+  }
+  Promise.resolve(room.status()).then(function (status) {
+    if (status && status.ok === true && status.inRoom === true) game.showPage('online')
+    else game.notify('还没联机，先去主面板「联机」建房/加入')
+  }, function () { game.notify('联机状态读取失败，稍后再试') })
+}
+
+/** 未开局时把好友联机和 4 人桌直接摆出来，不再藏进右上角「⋯」。 */
+function renderModes(app, game) {
+  const menu = app.el('div', 'rt-menu')
+  menu.appendChild(modeRow(app, {
+    op: 'friend-mode',
+    name: '好友联机',
+    note: '1v1 · 房主开局',
+    asset: 'chip-v1.webp',
+    onClick: function () { openFriend(app, game) },
+  }))
+  menu.appendChild(modeRow(app, {
+    op: 'four-mode',
+    name: '4 人桌',
+    note: '同批设计 · 下一阶段接入',
+    locked: true,
+    grid: true,
+    onClick: function () { game.notify('4 人桌需要宿主房间接口，下一阶段接入') },
+  }))
+  return menu
+}
+
+/** 设置单独一页：入口只留一个「设置」按钮，不再把命数/底注摘要铺在牌桌上。 */
+export function renderSettings(app, game) {
+  const data = game.data()
+  const root = app.el('div', 'rt-page rt-settings-page')
+  root.appendChild(pageHead(app, data, '设置', '命数 / 赛制 / 装弹 / 底注 / AI', '返回', function () {
+    game.closeSettings()
+  }))
+  root.appendChild(settingsBlock(app, game, data))
+  return root
+}
+
 export function renderTable(app, game) {
   const data = game.data()
   const match = data.match
   const root = app.el('div', 'rt-page rt-table')
   root.appendChild(renderTop(app, game, data))
-  const setbar = renderSettingsBar(app, game, data)
-  if (setbar) root.appendChild(setbar)
-  // 整枪状态图放在弹巢特写上方，换图不改变装弹和孔位交互。
-  root.appendChild(renderGun(app, game, data))
   if (match === null) {
-    // 设置条已经画在顶栏；未开局不摆命数/底池，先把开始按钮露出来。
+    // 入口保留整枪图做大厅主视觉；进牌桌后只留下面的弹巢，不再上下各画一个轮盘。
+    root.appendChild(renderGun(app, game, data))
+    root.appendChild(renderModes(app, game))
   } else {
     root.appendChild(renderMeta(app, data))
     root.appendChild(renderLives(app, data, '侦探猪'))
@@ -295,8 +307,16 @@ export function renderTable(app, game) {
     // 开始按钮在下面的 dock。
   } else if (match.stage === 'matchOver') {
     root.appendChild(renderResult(app, match))
-  } else {
+  } else if (match.stage === 'arming') {
+    // 装弹时只显示可点的弹巢特写，不叠另一张整枪图。
     root.appendChild(renderBoard(app, game, data, true))
+    const status = app.el('div', 'rt-status', statusText(match))
+    status.setAttribute('role', 'status')
+    status.setAttribute('aria-live', 'polite')
+    root.appendChild(status)
+  } else {
+    // 转轮停稳后切换成整枪对峙：左侦探猪、右你，枪口朝当前回合的人。
+    root.appendChild(renderDuel(app, game, data))
     const status = app.el('div', 'rt-status', statusText(match))
     status.setAttribute('role', 'status')
     status.setAttribute('aria-live', 'polite')

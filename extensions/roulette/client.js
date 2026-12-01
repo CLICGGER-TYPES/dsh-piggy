@@ -166,6 +166,17 @@
       toggleSettings() {
         ui.settingsOpen = !ui.settingsOpen;
         rerender();
+      },
+      openSettings(from) {
+        ui.settingsFrom = from || ui.page;
+        ui.page = "settings";
+        ui.menu = false;
+        rerender();
+      },
+      closeSettings() {
+        ui.page = ui.settingsFrom === "settings" ? "table" : ui.settingsFrom;
+        ui.settingsFrom = "table";
+        rerender();
       }
     };
   }
@@ -210,6 +221,7 @@
     const ui = {
       page: "table",
       rulesFrom: "table",
+      settingsFrom: "table",
       menu: false,
       settingsOpen: false,
       toast: "",
@@ -357,6 +369,7 @@
       ui.aiError = false;
       ui.nextLoad = null;
       ui.leaveConfirm = false;
+      ui.menu = false;
       toast("\u5DF2\u79BB\u5F00\u724C\u684C");
       rerender();
     }
@@ -800,10 +813,33 @@
     return { ok: true, events: [{ op, view: publicView(state) }] };
   }
 
+  // src/extensions/roulette/client/room-channel.js
+  function isObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function roomChannel(app) {
+    if (app && isObject(app.room)) return app.room;
+    const host = typeof window !== "undefined" ? window : null;
+    const room = host && isObject(host.piggyShell) && isObject(host.piggyShell.room) ? host.piggyShell.room : null;
+    if (room === null || typeof room.status !== "function") return null;
+    const readOnly = {
+      readOnly: true,
+      status: () => room.status(),
+      onUpdate: (callback) => {
+        if (typeof room.onUpdate === "function") room.onUpdate(callback);
+      },
+      onClosed: (callback) => {
+        if (typeof room.onClosed === "function") room.onClosed(callback);
+      },
+      copy: () => typeof room.copy === "function" ? room.copy() : Promise.resolve({ ok: false })
+    };
+    return readOnly;
+  }
+
   // src/extensions/roulette/client/online-session.js
   var PING_MS = 5e3;
   var SILENCE_MS = 2e4;
-  function isObject(value) {
+  function isObject2(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
   }
   function numberIn(value, min, max, fallback) {
@@ -832,15 +868,14 @@
     let baselineId = null;
     const app = () => getApp();
     function bridge() {
-      const current = app();
-      return current && isObject(current.room) ? current.room : null;
+      return roomChannel(app());
     }
     function authority() {
       return ui.room !== null && ui.room.hosting === true && ui.room.authority === "host";
     }
-    const terminal = (view) => isObject(view) && view.stage === "matchOver";
+    const terminal = (view) => isObject2(view) && view.stage === "matchOver";
     function active(view) {
-      return isObject(view) && view.stage !== "matchOver";
+      return isObject2(view) && view.stage !== "matchOver";
     }
     function seatOf2(view) {
       if (view.hostId === selfId) return "host";
@@ -857,6 +892,7 @@
       if (channel === null) return;
       bound = true;
       boundBridge = channel;
+      ui.readOnly = channel.readOnly === true;
       if (typeof channel.onUpdate === "function") channel.onUpdate(onRoom);
       if (typeof channel.onClosed === "function") channel.onClosed(onClosed);
       if (typeof channel.status === "function") {
@@ -872,7 +908,7 @@
       rerender();
     }
     function onRoom(snapshot) {
-      if (!isObject(snapshot) || snapshot.ok !== true || snapshot.inRoom !== true) {
+      if (!isObject2(snapshot) || snapshot.ok !== true || snapshot.inRoom !== true) {
         ui.room = null;
         ui.roomError = "\u4E0D\u5728\u8054\u673A\u623F\u95F4\u91CC";
         rerender();
@@ -886,7 +922,7 @@
       if (baselineId === null) {
         let latest = 0;
         for (const event of events) {
-          if (isObject(event) && Number.isSafeInteger(event.id) && event.id > latest) latest = event.id;
+          if (isObject2(event) && Number.isSafeInteger(event.id) && event.id > latest) latest = event.id;
         }
         baselineId = latest;
         if (latest > seq) seq = latest;
@@ -898,18 +934,18 @@
       rerender();
     }
     function handleEvent(event, replay) {
-      if (!isObject(event) || event.ext !== "roulette") return;
+      if (!isObject2(event) || event.ext !== "roulette") return;
       if (typeof event.id === "number") {
         if (seen[event.id] === true) return;
         seen[event.id] = true;
       }
       if (event.from !== selfId && selfId !== "") lastOtherAt = now();
-      const data = isObject(event.data) ? event.data : {};
+      const data = isObject2(event.data) ? event.data : {};
       if (event.op === "create" || event.op === "action") {
         if (replay !== true && authority() && (event.op === "create" || rules !== null)) applyInput(event, data);
         return;
       }
-      if (isObject(data.view)) applyView(data.view, event.op, data);
+      if (isObject2(data.view)) applyView(data.view, event.op, data);
     }
     function applyInput(event, data) {
       if (event.op === "create") {
@@ -917,7 +953,7 @@
         const matchId = typeof data.matchId === "string" ? data.matchId : "";
         const guestId = typeof data.guestId === "string" ? data.guestId : "";
         if (matchId === "" || guestId === "") return;
-        const settings = isObject(data.settings) ? data.settings : {};
+        const settings = isObject2(data.settings) ? data.settings : {};
         rules = createMatch({
           matchId,
           hostId: selfId,
@@ -948,19 +984,19 @@
       const result = channel.send(seq, event.op, event);
       if (result && typeof result.then === "function") {
         result.then(function(reply) {
-          if (isObject(reply) && reply.ok === true && Number.isInteger(reply.eventId)) seen[reply.eventId] = true;
+          if (isObject2(reply) && reply.ok === true && Number.isInteger(reply.eventId)) seen[reply.eventId] = true;
         }, function() {
         });
       }
     }
     function applyView(view, op, data) {
-      if (!isObject(view) || seatOf2(view) === "") return;
+      if (!isObject2(view) || seatOf2(view) === "") return;
       ui.matchView = view;
       ui.matchId = typeof view.matchId === "string" ? view.matchId : ui.matchId;
       if (seatOf2(view) !== "") mySeat = seatOf2(view);
       ui.waiting = false;
       if (op === "match-start") ui.opponentGone = false;
-      if (op === "match-start" && isObject(view.settings)) ui.settings = Object.assign({}, view.settings);
+      if (op === "match-start" && isObject2(view.settings)) ui.settings = Object.assign({}, view.settings);
       if (op === "round-start" || op === "match-start") payStake(view);
       if (op === "pass" && data.who === mySeat) payFee(view);
       if (op === "arm") spin();
@@ -1005,7 +1041,7 @@
       const result = wallet("online-wallet", { kind: "stake", matchId: view.matchId, handId: view.round, amount: stake });
       if (result !== null) {
         result.then(function(reply) {
-          if (!isObject(reply) || reply.ok !== true) {
+          if (!isObject2(reply) || reply.ok !== true) {
             ui.error = "\u91D1\u5E01\u4E0D\u591F\u672C\u5C40\u5E95\u6CE8\uFF0C\u6309\u8BA4\u8F93\u5904\u7406";
             sendAction("leave");
           }
@@ -1101,7 +1137,7 @@
         const result = channel.send(seq, "create", { matchId, guestId, settings: Object.assign({}, settings) });
         if (result && typeof result.then === "function") {
           result.then(function(reply) {
-            if (!isObject(reply) || reply.ok !== true) createFailed();
+            if (!isObject2(reply) || reply.ok !== true) createFailed();
           }, createFailed);
         }
       }
@@ -1118,7 +1154,7 @@
       const result = channel.send(seq, "action", Object.assign({ op }, data ?? {}));
       if (result && typeof result.then === "function") {
         result.then(function(reply) {
-          if (!isObject(reply) || reply.ok !== true) ui.error = "\u52A8\u4F5C\u6CA1\u53D1\u51FA\u53BB";
+          if (!isObject2(reply) || reply.ok !== true) ui.error = "\u52A8\u4F5C\u6CA1\u53D1\u51FA\u53BB";
           rerender();
         }, function() {
           ui.error = "\u52A8\u4F5C\u6CA1\u53D1\u51FA\u53BB";
@@ -1339,6 +1375,10 @@
     function sync() {
       session.sync();
     }
+    function copyInvite2() {
+      const channel = roomChannel(app());
+      return channel && typeof channel.copy === "function" ? channel.copy() : Promise.resolve({ ok: false });
+    }
     return {
       ui,
       sync,
@@ -1346,6 +1386,7 @@
       enterTable,
       back,
       refresh: session.refresh,
+      copyInvite: copyInvite2,
       setSetting,
       createTable,
       arm,
@@ -1415,6 +1456,33 @@
     node.setAttribute("aria-pressed", active ? "true" : "false");
     return node;
   }
+  function modeRow(app, options) {
+    let className = "rt-mode";
+    if (options.primary) className += " rt-mode-primary";
+    if (options.locked) className += " rt-mode-locked";
+    const node = app.button(className, {
+      "data-op": options.op,
+      "aria-disabled": options.locked ? "true" : "false",
+      "aria-label": options.name + "\uFF0C" + options.note
+    }, options.onClick);
+    const medal = app.el("span", options.grid ? "rt-medal rt-medal-grid" : "rt-medal");
+    if (options.grid) {
+      for (let index = 0; index < 4; index += 1) medal.appendChild(app.el("i"));
+    } else if (options.asset) {
+      medal.appendChild(assetImage(app, options.asset, "rt-medal-img"));
+    } else if (options.emoji) {
+      medal.textContent = options.emoji;
+    }
+    node.appendChild(medal);
+    const copy = app.el("span", "rt-mode-copy");
+    copy.appendChild(app.el("span", "rt-mode-name", options.name));
+    copy.appendChild(app.el("span", "rt-mode-note", options.note));
+    node.appendChild(copy);
+    const side = app.el("span", "rt-mode-side");
+    side.appendChild(app.el("span", options.locked ? "rt-lock" : "rt-chev"));
+    node.appendChild(side);
+    return node;
+  }
   function footer(app, options) {
     const row = app.el("div", "rt-foot");
     const rules = app.button("rt-link", { "data-op": "rules", "aria-label": "\u770B\u89C4\u5219" }, options.onRules);
@@ -1424,6 +1492,75 @@
     row.appendChild(app.el("span", "rt-spacer"));
     row.appendChild(app.el("span", "rt-tiny", options.note || "\u5355\u5C40\u5E95\u6C60"));
     return row;
+  }
+
+  // src/extensions/roulette/client/gun-view.js
+  var GUN_ART = {
+    idle: { asset: "revolver-v6.webp", label: "\u8F6C\u8F6E\u524D", note: "\u5F39\u5DE2\u672A\u8F6C" },
+    spun: { asset: "revolver-spun-2c.png", label: "\u8F6C\u8F6E\u5DF2\u505C", note: "\u4E0B\u4E00\u67AA\u672A\u77E5" },
+    spent: { asset: "revolver-smoke-3b.png", label: "\u5DF2\u5F00\u67AA", note: "\u5F39\u5DE2\u7559\u70DF" }
+  };
+  function gunState(game2, match) {
+    if (match === null || match.stage === "arming" || match.stage === "idle") return "idle";
+    if (match.round > 0 && game2.ui.firedRound === match.round) return "spent";
+    return "spun";
+  }
+  function renderGun(app, game2, data) {
+    const match = data.match;
+    const state = gunState(game2, match);
+    const art = GUN_ART[state];
+    const stage = app.el("div", "rt-gun-strip rt-gun-" + state);
+    stage.setAttribute("data-gun-state", state);
+    stage.setAttribute("role", "img");
+    stage.setAttribute("aria-label", "\u67AA\u8EAB\u72B6\u6001\uFF1A" + (match === null ? "\u51C6\u5907\u5F00\u5C40" : art.label) + "\uFF0C" + (match === null ? "\u70B9\u4E0B\u9762\u5F00\u59CB" : art.note));
+    const img = assetImage(app, art.asset, "rt-gun-strip-img");
+    img.setAttribute("data-gun-art", art.asset);
+    stage.appendChild(img);
+    const tag = app.el("div", "rt-gun-tag");
+    tag.appendChild(app.el("b", null, match === null ? "\u51C6\u5907\u5F00\u5C40" : art.label));
+    tag.appendChild(app.el("span", null, match === null ? "\u70B9\u4E0B\u9762\u5F00\u59CB" : art.note));
+    stage.appendChild(tag);
+    return stage;
+  }
+  function pigSlot(app, className, label) {
+    const slot = app.el("div", "rt-duel-pig " + className);
+    const art = typeof app.pigArt === "function" ? app.pigArt() : null;
+    if (art) {
+      const img = app.el("img", "rt-duel-pig-img");
+      img.src = art;
+      img.alt = "";
+      slot.appendChild(img);
+    } else {
+      slot.appendChild(app.el("span", "rt-duel-pig-emoji", "\u{1F437}"));
+    }
+    slot.appendChild(app.el("span", "rt-duel-label", label));
+    return slot;
+  }
+  function renderDuel(app, game2, data) {
+    const match = data.match;
+    const state = gunState(game2, match);
+    const art = GUN_ART[state];
+    const target = match !== null && match.turn === "you" ? "you" : "ai";
+    const scene = app.el("div", "rt-duel rt-duel-" + target + " rt-duel-" + state);
+    scene.setAttribute("data-gun-state", state);
+    scene.setAttribute("data-gun-art", art.asset);
+    scene.setAttribute("role", "img");
+    scene.setAttribute("aria-label", "\u67AA\u53E3\u671D\u5411" + (target === "you" ? "\u4F60" : "\u4FA6\u63A2\u732A") + "\uFF0C" + art.label);
+    scene.appendChild(assetImage(app, "duel-west.webp", "rt-duel-bg"));
+    scene.appendChild(pigSlot(app, "rt-duel-pig-ai", "\u4FA6\u63A2\u732A"));
+    scene.appendChild(pigSlot(app, "rt-duel-pig-you", "\u4F60"));
+    const gun = app.el("div", "rt-duel-gun-wrap");
+    gun.appendChild(assetImage(app, art.asset, "rt-duel-gun"));
+    scene.appendChild(gun);
+    scene.appendChild(app.el("div", "rt-duel-turn", target === "you" ? "\u67AA\u53E3\u671D\u4F60" : "\u67AA\u53E3\u671D\u4FA6\u63A2\u732A"));
+    if (match.bulletCount > 0) {
+      const ammo = app.el("div", "rt-duel-ammo");
+      ammo.appendChild(app.el("span", null, "\u5269"));
+      ammo.appendChild(app.el("b", null, String(match.bulletsLeft)));
+      ammo.appendChild(app.el("span", null, "\u53D1"));
+      scene.appendChild(ammo);
+    }
+    return scene;
   }
 
   // src/extensions/roulette/client/settings.js
@@ -1491,18 +1628,13 @@
     box.appendChild(stake);
     const ai = app.el("div", "rt-setting");
     ai.appendChild(app.el("span", "rt-setting-label", "AI"));
-    const select = app.el("select", "rt-select");
-    select.setAttribute("aria-label", "AI \u7B56\u7565");
+    const aiRow = app.el("div", "rt-chips");
     AI_STRATEGIES.forEach(function(strategy) {
-      const option = app.el("option", null, strategy.label);
-      option.value = strategy.key;
-      select.appendChild(option);
+      aiRow.appendChild(chip(app, strategy.label, s.ai === strategy.key, function() {
+        game2.config({ ai: strategy.key });
+      }, { "data-op": "ai-" + strategy.key }));
     });
-    select.value = s.ai;
-    select.addEventListener("change", function() {
-      game2.config({ ai: select.value });
-    });
-    ai.appendChild(select);
+    ai.appendChild(aiRow);
     box.appendChild(ai);
     const vault = app.el("div", "rt-setting rt-vault-line");
     vault.appendChild(app.el("span", "rt-setting-label", "\u91D1\u5E93"));
@@ -1512,23 +1644,31 @@
   }
 
   // src/extensions/roulette/client/topbar.js
-  var AI_LABEL = Object.fromEntries(AI_STRATEGIES.map((strategy) => [strategy.key, strategy.label]));
   function renderTop(app, game2, data) {
     const match = data.match;
     const head = app.el("header", "rt-head rt-top");
     const brand = app.el("div", "rt-brand");
     brand.appendChild(app.el("div", "rt-title", "AI \u5BF9\u6218"));
-    brand.appendChild(app.el("div", "rt-sub", match === null ? "AI \u5BF9\u6218 \xB7 \u5148\u770B\u8BBE\u7F6E\u518D\u5F00\u5C40" : "AI \u5BF9\u6218 \xB7 \u7B2C " + match.round + " \u5C40 \xB7 " + (data.settings.format === "bestOf3" ? "\u4E09\u5C40\u4E24\u80DC" : "\u5355\u5C40")));
+    brand.appendChild(app.el("div", "rt-sub", match === null ? "6 \u5DE2 \xB7 \u771F\u5B9E\u91D1\u5E01 \xB7 \u73A9\u5177\u8F6E\u76D8" : "AI \u5BF9\u6218 \xB7 \u7B2C " + match.round + " \u5C40 \xB7 " + (data.settings.format === "bestOf3" ? "\u4E09\u5C40\u4E24\u80DC" : "\u5355\u5C40")));
     head.appendChild(brand);
     head.appendChild(coinPill(app, data));
-    const more = action(app, "rt-more", {
-      "data-op": "more",
-      "aria-label": "\u66F4\u591A\u5165\u53E3",
-      "aria-expanded": game2.ui.menu ? "true" : "false"
-    }, "\u22EF", function() {
-      game2.toggleMenu();
-    });
-    head.appendChild(more);
+    if (match === null) {
+      head.appendChild(action(app, "rt-settings-btn", {
+        "data-op": "settings",
+        "aria-label": "\u8BBE\u7F6E"
+      }, "\u8BBE\u7F6E", function() {
+        game2.openSettings("table");
+      }));
+    } else {
+      const more = action(app, "rt-more", {
+        "data-op": "more",
+        "aria-label": "\u66F4\u591A\u5165\u53E3",
+        "aria-expanded": game2.ui.menu ? "true" : "false"
+      }, "\u22EF", function() {
+        game2.toggleMenu();
+      });
+      head.appendChild(more);
+    }
     return head;
   }
   function menuItem(app, name, note, op, onClick, options = {}) {
@@ -1545,23 +1685,12 @@
     return node;
   }
   function renderMore(app, game2, data) {
-    if (!game2.ui.menu) return null;
+    if (!game2.ui.menu || data.match === null) return null;
     const match = data.match;
     const pop = app.el("div", "rt-menu-pop");
     pop.setAttribute("role", "menu");
     pop.setAttribute("aria-label", "\u66F4\u591A\u5165\u53E3");
     pop.appendChild(app.el("span", "rt-menu-title", "\u66F4\u591A"));
-    pop.appendChild(menuItem(app, "\u597D\u53CB\u8054\u673A", "1v1 \xB7 \u623F\u4E3B\u5F00\u5C40", "friend-mode", function() {
-      game2.toggleMenu();
-      if (!app.room && typeof app.openBig === "function") {
-        app.openBig();
-        return;
-      }
-      game2.showPage("online");
-    }));
-    pop.appendChild(menuItem(app, "4 \u4EBA\u684C", "\u4E0B\u4E00\u9636\u6BB5\u63A5\u5165", "four-mode", function() {
-      game2.notify("4 \u4EBA\u684C\u9700\u8981\u5BBF\u4E3B\u623F\u95F4\u63A5\u53E3\uFF0C\u4E0B\u4E00\u9636\u6BB5\u63A5\u5165");
-    }, { locked: true }));
     pop.appendChild(menuItem(app, "\u89C4\u5219", "\u88C5\u5F39 / \u8F6C\u8F6E / \u8BA9\u67AA / \u7ED3\u7B97", "rules", function() {
       game2.openRules("table");
     }));
@@ -1572,34 +1701,6 @@
       }, { danger: true }));
     }
     return pop;
-  }
-  function renderSettingsBar(app, game2, data) {
-    if (data.match !== null) return null;
-    const box = app.el("div", "rt-setbar-wrap");
-    const bar = app.el("div", "rt-setbar");
-    const s = data.settings;
-    const summary = [
-      "\u547D\u6570 " + s.lives,
-      s.format === "bestOf3" ? "\u4E09\u5C40\u4E24\u80DC" : "\u5355\u5C40",
-      "\u88C5\u5F39 " + s.loadCount + " \u53D1",
-      "\u5E95\u6CE8 " + money(s.stake),
-      AI_LABEL[s.ai] ?? s.ai
-    ];
-    summary.forEach(function(text) {
-      bar.appendChild(app.el("span", "rt-set-pill", text));
-    });
-    const toggle = app.button("rt-set-toggle", {
-      "data-op": "settings-toggle",
-      "aria-expanded": game2.ui.settingsOpen ? "true" : "false",
-      "aria-label": game2.ui.settingsOpen ? "\u6536\u8D77\u8BBE\u7F6E" : "\u5C55\u5F00\u8BBE\u7F6E"
-    }, function() {
-      game2.toggleSettings();
-    });
-    toggle.textContent = game2.ui.settingsOpen ? "\u6536\u8D77" : "\u8BBE\u7F6E";
-    bar.appendChild(toggle);
-    box.appendChild(bar);
-    if (game2.ui.settingsOpen) box.appendChild(settingsBlock(app, game2, data));
-    return box;
   }
 
   // src/extensions/roulette/client/pages.js
@@ -1624,33 +1725,6 @@
     you.appendChild(app.el("b", null, "\u4F60"));
     row.appendChild(you);
     return row;
-  }
-  var GUN_ART = {
-    idle: { asset: "revolver-v6.webp", label: "\u8F6C\u8F6E\u524D", note: "\u5F39\u5DE2\u672A\u8F6C" },
-    spun: { asset: "revolver-spun-2c.png", label: "\u8F6C\u8F6E\u5DF2\u505C", note: "\u4E0B\u4E00\u67AA\u672A\u77E5" },
-    spent: { asset: "revolver-smoke-3b.png", label: "\u5DF2\u5F00\u67AA", note: "\u5F39\u5DE2\u7559\u70DF" }
-  };
-  function gunState(game2, match) {
-    if (match === null || match.stage === "arming" || match.stage === "idle") return "idle";
-    if (match.round > 0 && game2.ui.firedRound === match.round) return "spent";
-    return "spun";
-  }
-  function renderGun(app, game2, data) {
-    const match = data.match;
-    const state = gunState(game2, match);
-    const art = GUN_ART[state];
-    const stage = app.el("div", "rt-gun-strip rt-gun-" + state);
-    stage.setAttribute("data-gun-state", state);
-    stage.setAttribute("role", "img");
-    stage.setAttribute("aria-label", "\u67AA\u8EAB\u72B6\u6001\uFF1A" + (match === null ? "\u51C6\u5907\u5F00\u5C40" : art.label) + "\uFF0C" + (match === null ? "\u9009\u88C5\u5F39\u540E\u5F00\u59CB" : art.note));
-    const img = assetImage(app, art.asset, "rt-gun-strip-img");
-    img.setAttribute("data-gun-art", art.asset);
-    stage.appendChild(img);
-    const tag = app.el("div", "rt-gun-tag");
-    tag.appendChild(app.el("b", null, match === null ? "\u51C6\u5907\u5F00\u5C40" : art.label));
-    tag.appendChild(app.el("span", null, match === null ? "\u9009\u88C5\u5F39\u540E\u5F00\u59CB" : art.note));
-    stage.appendChild(tag);
-    return stage;
   }
   function renderMeta(app, data) {
     const match = data.match;
@@ -1684,7 +1758,7 @@
     const wrap = app.el("div", "rt-cyl-wrap" + (ui.spinning ? " rt-cyl-spin" : rotated ? " rt-cyl-rotated" : "") + (ui.spinHide ? " rt-cyl-hide-bullets" : ""));
     wrap.appendChild(assetImage(app, "cylinder-v4.webp", "rt-cyl"));
     const holes = Array.isArray(ui.holes) ? ui.holes : [];
-    const shown = match !== null && match.stage === "arming" ? holes : Array.isArray(ui.armedHoles) ? ui.armedHoles : [];
+    const shown = match !== null && match.stage === "arming" ? holes : [];
     const armed = canArm !== false && match !== null && match.stage === "arming" && !ui.spinning;
     for (let index = 0; index < 6; index += 1) {
       const hole = app.button("rt-hole", {
@@ -1709,13 +1783,14 @@
     board.appendChild(app.el("div", "rt-flash"));
     if (match && match.stage !== "roundOver") {
       const badge = app.el("div", "rt-ammo rt-board-ammo");
-      badge.appendChild(assetImage(app, "bullet-side-v4.webp", "rt-ammo-icon"));
       if (match.stage === "arming") {
+        badge.appendChild(assetImage(app, "bullet-side-v4.webp", "rt-ammo-icon"));
         badge.appendChild(app.el("b", null, String(holes.length)));
         badge.appendChild(app.el("span", null, "/ " + match.bulletCount + " \u53D1"));
       } else {
+        badge.appendChild(app.el("span", null, "\u5269"));
         badge.appendChild(app.el("b", null, String(match.bulletsLeft)));
-        badge.appendChild(app.el("span", null, "/ " + match.bulletCount + " \u53D1"));
+        badge.appendChild(app.el("span", null, "\u53D1"));
       }
       board.appendChild(badge);
     }
@@ -1723,7 +1798,7 @@
   }
   function statusText(match) {
     if (match === null) return "\u9009\u62E9\u8BBE\u7F6E\u540E\u5F00\u59CB\u5BF9\u5C40\u3002";
-    if (match.stage === "arming") return "\u70B9\u5F39\u5B54\u88C5\u5F39\uFF0C\u4E00\u4E2A\u5B54\u4E00\u53D1\uFF1B\u672C\u5C40 " + match.bulletCount + " \u53D1\uFF0C\u88C5\u6EE1\u540E\u6309\u300C\u5F00\u59CB\u8F6C\u300D\u3002";
+    if (match.stage === "arming") return "\u672C\u5C40 " + match.bulletCount + " \u53D1\uFF1B\u88C5\u6EE1\u540E\u6309\u300C\u5F00\u59CB\u8F6C\u300D\u3002";
     if (match.stage === "ai") {
       if (match.mustShoot === "ai") return "AI \u88AB\u56DE\u8BA9\uFF0C\u5FC5\u987B\u5F00\u67AA\u2026";
       if (match.passBy === "you") return "\u4F60\u5DF2\u8BA9\u67AA\uFF0C\u7B49 AI \u51B3\u5B9A\u3002";
@@ -1853,15 +1928,59 @@
     dock.appendChild(actions);
     return dock;
   }
+  function openFriend(app, game2) {
+    const room = roomChannel(app);
+    if (room === null || typeof room.status !== "function") {
+      game2.notify("\u8FD8\u6CA1\u8054\u673A\uFF0C\u5148\u53BB\u4E3B\u9762\u677F\u300C\u8054\u673A\u300D\u5EFA\u623F/\u52A0\u5165");
+      return;
+    }
+    Promise.resolve(room.status()).then(function(status) {
+      if (status && status.ok === true && status.inRoom === true) game2.showPage("online");
+      else game2.notify("\u8FD8\u6CA1\u8054\u673A\uFF0C\u5148\u53BB\u4E3B\u9762\u677F\u300C\u8054\u673A\u300D\u5EFA\u623F/\u52A0\u5165");
+    }, function() {
+      game2.notify("\u8054\u673A\u72B6\u6001\u8BFB\u53D6\u5931\u8D25\uFF0C\u7A0D\u540E\u518D\u8BD5");
+    });
+  }
+  function renderModes(app, game2) {
+    const menu = app.el("div", "rt-menu");
+    menu.appendChild(modeRow(app, {
+      op: "friend-mode",
+      name: "\u597D\u53CB\u8054\u673A",
+      note: "1v1 \xB7 \u623F\u4E3B\u5F00\u5C40",
+      asset: "chip-v1.webp",
+      onClick: function() {
+        openFriend(app, game2);
+      }
+    }));
+    menu.appendChild(modeRow(app, {
+      op: "four-mode",
+      name: "4 \u4EBA\u684C",
+      note: "\u540C\u6279\u8BBE\u8BA1 \xB7 \u4E0B\u4E00\u9636\u6BB5\u63A5\u5165",
+      locked: true,
+      grid: true,
+      onClick: function() {
+        game2.notify("4 \u4EBA\u684C\u9700\u8981\u5BBF\u4E3B\u623F\u95F4\u63A5\u53E3\uFF0C\u4E0B\u4E00\u9636\u6BB5\u63A5\u5165");
+      }
+    }));
+    return menu;
+  }
+  function renderSettings(app, game2) {
+    const data = game2.data();
+    const root = app.el("div", "rt-page rt-settings-page");
+    root.appendChild(pageHead(app, data, "\u8BBE\u7F6E", "\u547D\u6570 / \u8D5B\u5236 / \u88C5\u5F39 / \u5E95\u6CE8 / AI", "\u8FD4\u56DE", function() {
+      game2.closeSettings();
+    }));
+    root.appendChild(settingsBlock(app, game2, data));
+    return root;
+  }
   function renderTable(app, game2) {
     const data = game2.data();
     const match = data.match;
     const root = app.el("div", "rt-page rt-table");
     root.appendChild(renderTop(app, game2, data));
-    const setbar = renderSettingsBar(app, game2, data);
-    if (setbar) root.appendChild(setbar);
-    root.appendChild(renderGun(app, game2, data));
     if (match === null) {
+      root.appendChild(renderGun(app, game2, data));
+      root.appendChild(renderModes(app, game2));
     } else {
       root.appendChild(renderMeta(app, data));
       root.appendChild(renderLives(app, data, "\u4FA6\u63A2\u732A"));
@@ -1869,8 +1988,14 @@
     if (match === null) {
     } else if (match.stage === "matchOver") {
       root.appendChild(renderResult(app, match));
-    } else {
+    } else if (match.stage === "arming") {
       root.appendChild(renderBoard(app, game2, data, true));
+      const status = app.el("div", "rt-status", statusText(match));
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      root.appendChild(status);
+    } else {
+      root.appendChild(renderDuel(app, game2, data));
       const status = app.el("div", "rt-status", statusText(match));
       status.setAttribute("role", "status");
       status.setAttribute("aria-live", "polite");
@@ -1920,7 +2045,7 @@
 
   // src/extensions/roulette/client/online-pages.js
   var STAKE_CHOICES = [100, 500, 1e3, 5e3];
-  function isObject2(value) {
+  function isObject3(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
   }
   function mapSeat(value, seat) {
@@ -1928,7 +2053,7 @@
     return value === seat ? "you" : "ai";
   }
   function nameOf(room, id) {
-    const players = isObject2(room) && Array.isArray(room.players) ? room.players : [];
+    const players = isObject3(room) && Array.isArray(room.players) ? room.players : [];
     const player = players.find((entry) => entry.id === id);
     return player && typeof player.name === "string" && player.name !== "" ? player.name : "\u5BF9\u624B";
   }
@@ -1987,8 +2112,31 @@
     }
     return box;
   }
+  function openBigOnline(app, online2, game2) {
+    if (online2.ui.room === null || online2.opponent() === null) {
+      game2.notify("\u8FD8\u6CA1\u8054\u673A\uFF0C\u4E0D\u80FD\u8FDB\u5165\u597D\u53CB\u8054\u673A");
+      return;
+    }
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem("dsh-piggy:roulette:big-page", "online");
+    } catch {
+    }
+    if (typeof app.openBig === "function") {
+      app.openBig();
+      return;
+    }
+    game2.notify("\u8054\u673A\u724C\u684C\u9700\u8981\u684C\u9762\u7248\u5927\u7A97\u53E3");
+  }
+  function copyInvite(app, online2, game2) {
+    Promise.resolve(online2.copyInvite()).then(function(result) {
+      game2.notify(result?.ok === true ? result.invite === true ? "\u9080\u8BF7\u4E32\u5DF2\u590D\u5236" : "\u623F\u95F4\u7801\u5DF2\u590D\u5236" : "\u590D\u5236\u5931\u8D25");
+    }, function() {
+      game2.notify("\u590D\u5236\u5931\u8D25");
+    });
+  }
   function renderOnlineLobby(app, online2, game2) {
     const data = game2.data();
+    const readOnly = online2.ui.readOnly === true;
     const root = app.el("div", "rt-page rt-online");
     root.appendChild(pageHead(app, data, "\u597D\u53CB\u8054\u673A", "1v1 \xB7 \u540C\u4E00\u623F\u95F4", "\u8FD4\u56DE\u724C\u684C", function() {
       game2.showPage("table");
@@ -1996,9 +2144,14 @@
     const room = online2.ui.room;
     if (room === null) {
       const empty = app.el("div", "rt-empty");
-      empty.appendChild(app.el("p", null, online2.ui.roomError || "\u8FD8\u6CA1\u6709\u8FDB\u5165\u8054\u673A\u623F\u95F4\u3002"));
-      empty.appendChild(app.el("p", "rt-tiny", app.room ? "\u5148\u5728\u9762\u677F\u7684\u8054\u673A\u623F\u95F4\u91CC\u5EFA\u623F\u6216\u52A0\u5165\uFF0C\u518D\u56DE\u5230\u8FD9\u91CC\u3002" : "\u8054\u673A\u9700\u8981\u684C\u9762\u7248\uFF1A\u7F51\u9875\u7248\u6CA1\u6709\u623F\u95F4\u901A\u9053\u3002"));
-      empty.appendChild(action(app, "dp-btn rt-primary rt-wide", { "data-op": "online-refresh" }, "\u5237\u65B0\u623F\u95F4\u72B6\u6001", function() {
+      empty.appendChild(app.el("p", null, online2.ui.roomError || "\u8FD8\u6CA1\u6709\u8054\u673A\u623F\u95F4\u3002"));
+      empty.appendChild(app.el("p", "rt-tiny", "\u5148\u53BB\u4E3B\u9762\u677F\u300C\u8054\u673A\u300D\u5EFA\u623F/\u52A0\u5165\uFF0C\u518D\u56DE\u6765\u9009\u597D\u53CB\u3002"));
+      if (typeof app.openRoom === "function") {
+        empty.appendChild(action(app, "dp-btn rt-primary rt-wide", { "data-op": "online-room" }, "\u53BB\u8054\u673A\u623F\u95F4", function() {
+          app.openRoom();
+        }));
+      }
+      empty.appendChild(action(app, "dp-btn rt-wide", { "data-op": "online-refresh" }, "\u5237\u65B0", function() {
         online2.refresh();
       }));
       root.appendChild(empty);
@@ -2011,7 +2164,7 @@
     const players = Array.isArray(room.players) ? room.players : [];
     const other = players.find((player) => player.id !== room.selfId) ?? null;
     if (players.length > 2) {
-      root.appendChild(app.el("p", "rt-online-note", "\u623F\u95F4\u91CC\u8D85\u8FC7\u4E24\u4E2A\u4EBA\u3002\u8054\u673A 1v1 \u53EA\u652F\u6301\u4E24\u4EBA\uFF0C\u8BF7\u5176\u4ED6\u4EBA\u5148\u79BB\u5F00\u3002"));
+      root.appendChild(app.el("p", "rt-online-note", "\u8054\u673A 1v1 \u53EA\u652F\u6301\u4E24\u4EBA\uFF0C\u8BF7\u5176\u4ED6\u4EBA\u5148\u79BB\u5F00\u3002"));
       root.appendChild(footer(app, { onRules: function() {
         game2.openRules("online");
       }, note: "\u771F\u5B9E\u91D1\u5E01 \xB7 \u5404\u6263\u5404\u7684" }));
@@ -2020,7 +2173,7 @@
     if (online2.hostId() === "") {
       const missing = app.el("div", "rt-empty");
       missing.appendChild(app.el("p", null, "\u8FD9\u4E2A\u623F\u95F4\u6CA1\u6709\u5F00\u5C40\u6743\u5A01\u3002"));
-      missing.appendChild(app.el("p", "rt-tiny", "\u516C\u7F51\u623F\u95F4\u670D\u52A1\u5668\u9700\u8981\u914D\u7F6E\u6743\u5A01\u8FDB\u7A0B\uFF1B\u5C40\u57DF\u7F51\u8BF7\u8BA9\u623F\u4E3B\u5EFA\u623F\u3002"));
+      missing.appendChild(app.el("p", "rt-tiny", "\u516C\u7F51\u9700\u6743\u5A01\u8FDB\u7A0B\uFF0C\u5C40\u57DF\u7F51\u8BF7\u623F\u4E3B\u5EFA\u623F\u3002"));
       root.appendChild(missing);
       root.appendChild(footer(app, { onRules: function() {
         game2.openRules("online");
@@ -2028,16 +2181,29 @@
       return root;
     }
     if (other === null) {
-      root.appendChild(app.el("p", "rt-online-note", "\u7B49\u53E6\u4E00\u4F4D\u670B\u53CB\u8FDB\u623F\u95F4\u3002\u4E24\u4E2A\u4EBA\u90FD\u5230\u4E86\u624D\u80FD\u5F00\u5C40\u3002"));
-      root.appendChild(action(app, "dp-btn rt-wide", { "data-op": "online-refresh" }, "\u5237\u65B0", function() {
+      root.appendChild(app.el("p", "rt-online-note", "\u623F\u95F4\u5DF2\u5F00\uFF0C\u7B49\u597D\u53CB\u8FDB\u6765\uFF1B\u628A\u9080\u8BF7\u53D1\u7ED9\u670B\u53CB\u3002"));
+      const actions = app.el("div", "rt-actions");
+      if (readOnly) actions.appendChild(action(app, "dp-btn rt-wide", { "data-op": "online-copy" }, "\u590D\u5236\u9080\u8BF7", function() {
+        copyInvite(app, online2, game2);
+      }));
+      actions.appendChild(action(app, "dp-btn rt-wide", { "data-op": "online-refresh" }, "\u5237\u65B0", function() {
         online2.refresh();
       }));
+      root.appendChild(actions);
       root.appendChild(footer(app, { onRules: function() {
         game2.openRules("online");
       }, note: "\u771F\u5B9E\u91D1\u5E01 \xB7 \u5404\u6263\u5404\u7684" }));
       return root;
     }
-    if (online2.roomHost()) {
+    if (readOnly) {
+      const picked = app.el("div", "rt-empty");
+      picked.appendChild(app.el("p", null, "\u68C0\u6D4B\u5230\u597D\u53CB\uFF1A" + (other.name ?? "\u5C0F\u732A")));
+      picked.appendChild(app.el("p", "rt-tiny", online2.roomHost() ? "\u8FDB\u5165\u724C\u684C\u540E\u786E\u8BA4\u5F00\u5C40\uFF1B\u5DF2\u9009\u597D\u8FD9\u4F4D\u597D\u53CB\u3002" : "\u7B49\u623F\u4E3B\u521B\u5EFA\u724C\u684C\uFF1B\u8FDB\u5165\u8054\u673A\u724C\u684C\u540E\u7B49\u5F85\u5F00\u5C40\u3002"));
+      picked.appendChild(action(app, "dp-btn rt-primary rt-wide", { "data-op": "online-enter" }, "\u8FDB\u5165\u8054\u673A\u724C\u684C", function() {
+        openBigOnline(app, online2, game2);
+      }));
+      root.appendChild(picked);
+    } else if (online2.roomHost()) {
       root.appendChild(hostSettings(app, online2, data));
     } else {
       const wait = app.el("div", "rt-empty");
@@ -2085,7 +2251,7 @@
       box.appendChild(app.el("p", "rt-online-note", "\u91D1\u5E01\u4E0D\u591F\u672C\u5C40\u5E95\u6CE8\u3002"));
     }
     box.appendChild(start);
-    box.appendChild(app.el("p", "rt-tiny", "\u5F00\u5C40\u540E\u53CC\u65B9\u5404\u6263\u672C\u5C40\u5E95\u6CE8\uFF1B\u4E2D\u9014\u5173\u95ED\u5927\u7A97\u53E3\u5373\u7ED3\u675F\u5BF9\u5C40\u3002"));
+    box.appendChild(app.el("p", "rt-tiny", "\u5F00\u5C40\u5404\u6263\u5E95\u6CE8\uFF1B\u5173\u5927\u7A97\u53E3\u5373\u7ED3\u675F\u3002"));
     return box;
   }
   function renderOnlineResult(app, online2, view, seat) {
@@ -2211,7 +2377,7 @@
   function renderOnlineTable(app, online2, game2) {
     const data = game2.data();
     const view = online2.ui.matchView;
-    if (!isObject2(view)) {
+    if (!isObject3(view)) {
       const root2 = app.el("div", "rt-page rt-online");
       root2.appendChild(pageHead(app, data, "\u8054\u673A\u724C\u684C", "1v1", "\u8FD4\u56DE\u8054\u673A\u5927\u5385", function() {
         online2.back();
@@ -2262,7 +2428,7 @@
     ".rt *{box-sizing:border-box}",
     ".rt-big{height:100vh;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:16px 24px 20px}",
     // 大窗口里，大堂/规则/联机大厅这类单列表单保持可读宽度居中；牌桌仍铺满。
-    ".rt-big .rt-lobby,.rt-big .rt-rules,.rt-big .rt-online{width:min(100%,620px);margin-left:auto;margin-right:auto}",
+    ".rt-big .rt-lobby,.rt-big .rt-rules,.rt-big .rt-online,.rt-big .rt-settings-page{width:min(100%,620px);margin-left:auto;margin-right:auto}",
     ".rt-page{position:relative;display:flex;flex-direction:column;gap:10px;flex-shrink:0}",
     ".rt-head{display:flex;align-items:center;gap:7px;min-height:30px}",
     ".rt-back{display:flex;align-items:center;justify-content:center;height:26px;min-width:52px;flex-shrink:0;padding:0 8px 0 15px;border-radius:var(--ac-pill,50px);border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);color:var(--ac-text,#794f27);font:inherit;font-size:10px;font-weight:700;line-height:1;box-shadow:var(--ac-shadow-sm,0 2px 4px rgba(61,52,40,.06));cursor:pointer;position:relative}",
@@ -2278,13 +2444,16 @@
     ".rt-vault b{font-size:10px;color:var(--ac-text,#794f27)}",
     ".rt-coin{width:10px;height:10px;flex-shrink:0;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f8df9e,#d9a441 60%,#b7791f);border:1px solid #b7791f;position:relative}",
     '.rt-coin:after{content:"";position:absolute;left:2px;top:2px;width:2px;height:4px;border-radius:50%;background:#fff6d8;transform:rotate(24deg)}',
+    ".rt-settings-btn{flex-shrink:0;height:28px;padding:0 10px;border-radius:var(--ac-pill,50px);border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);color:var(--ac-text,#794f27);font:inherit;font-size:9px;font-weight:800;line-height:1;cursor:pointer}",
+    ".rt-settings-btn:hover{border-color:var(--ac-primary,#19c8b9);color:var(--ac-primary-active,#11a89b)}",
+    ".rt-settings-btn:focus-visible{outline:2px solid var(--ac-primary,#19c8b9);outline-offset:1px}",
     ".rt-more{flex-shrink:0;width:28px;height:28px;padding:0;border-radius:50%;border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);color:var(--ac-text,#794f27);font:inherit;font-size:17px;line-height:1;font-weight:800;display:grid;place-items:center;cursor:pointer;position:relative;z-index:41}",
     ".rt-more:hover{border-color:var(--ac-primary,#19c8b9);color:var(--ac-primary-active,#11a89b)}",
     ".rt-more:focus-visible{outline:2px solid var(--ac-primary,#19c8b9);outline-offset:1px}",
     '.rt-more[aria-expanded="true"]{background:var(--ac-primary-bg,#e6f9f6);border-color:var(--ac-primary,#19c8b9);color:var(--ac-primary-active,#11a89b)}',
     ".rt-menu-pop{position:absolute;z-index:40;top:36px;right:0;width:206px;display:grid;gap:5px;padding:7px;border-radius:14px;border:2px solid var(--ac-border,#c4b89e);background:var(--ac-bg-input,#fffbe7);box-shadow:0 8px 22px rgba(61,52,40,.2)}",
     ".rt-menu-title{font-size:8.5px;font-weight:800;letter-spacing:.12em;color:var(--ac-text-muted,#8a7b66);padding:1px 3px 3px}",
-    ".rt-menu-item{display:flex;align-items:center;gap:7px;width:100%;min-height:38px;padding:5px 8px;border-radius:10px;border:1.5px solid transparent;background:transparent;color:var(--ac-text,#794f27);text-align:left;font:inherit;cursor:pointer}",
+    ".rt-menu-item{display:flex;align-items:center;gap:7px;width:100%;min-height:38px;padding:6px 8px;border-radius:10px;border:1.5px solid transparent;background:transparent;color:var(--ac-text,#794f27);text-align:left;font:inherit;cursor:pointer}",
     ".rt-menu-item:hover{background:var(--ac-primary-bg,#e6f9f6);border-color:#b9e6df}",
     ".rt-menu-item:focus-visible{outline:2px solid var(--ac-primary,#19c8b9);outline-offset:1px}",
     ".rt-menu-locked{opacity:.62;cursor:not-allowed}",
@@ -2296,8 +2465,8 @@
     '.rt-menu-lock:before{content:"";position:absolute;left:1px;top:-6px;width:3px;height:6px;border:2px solid var(--ac-text-2,#9f927d);border-bottom:0;border-radius:4px 4px 0 0}',
     ".rt-setbar-wrap{display:grid;gap:0}",
     ".rt-setbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 7px;border-radius:13px;border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7)}",
-    ".rt-set-pill{padding:3px 7px;border-radius:8px;background:#f4efdf;font-size:8.5px;font-weight:700;color:var(--ac-text-body,#725d42);white-space:nowrap}",
-    ".rt-set-toggle{margin-left:auto;padding:4px 9px;border-radius:9px;border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);color:var(--ac-text-body,#725d42);font:inherit;font-size:9px;font-weight:800;cursor:pointer}",
+    ".rt-set-pill{padding:6px 7px;border-radius:8px;background:#f4efdf;font-size:8.5px;font-weight:700;color:var(--ac-text-body,#725d42);white-space:nowrap}",
+    ".rt-set-toggle{margin-left:auto;padding:6px 9px;border-radius:9px;border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);color:var(--ac-text-body,#725d42);font:inherit;font-size:9px;font-weight:800;cursor:pointer}",
     ".rt-set-toggle:hover{border-color:var(--ac-primary,#19c8b9);color:var(--ac-primary-active,#11a89b)}",
     ".rt-setbar-wrap .rt-settings{margin-top:7px}",
     ".rt-topline{display:flex;align-items:center;gap:6px;min-height:26px}",
@@ -2368,6 +2537,25 @@
     ".rt-gun-tag b{font-size:9.5px;color:var(--ac-text,#794f27)}",
     ".rt-gun-tag span{font-size:8.5px;color:var(--ac-text-muted,#8a7b66)}",
     ".rt-gun-spent{background:radial-gradient(circle at 42% 34%,#fffaf4 0%,#f4efe4 58%,#e5ddcc 100%)}",
+    ".rt-duel{position:relative;height:172px;flex-shrink:0;border-radius:17px;overflow:hidden;border:2px solid var(--ac-border-light,#e5dcc6);background:#f3d7a8}",
+    ".rt-duel-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 58%;filter:saturate(.92) brightness(.97)}",
+    '.rt-duel:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,246,221,.04) 0%,rgba(60,38,20,.02) 55%,rgba(60,38,20,.16) 100%);pointer-events:none;z-index:1}',
+    ".rt-duel-gun-wrap{position:absolute;left:50%;top:54%;width:86px;transform:translate(-50%,-50%);z-index:2}",
+    '.rt-duel-gun-wrap:after{content:"";position:absolute;left:50%;bottom:-5px;width:58px;height:7px;transform:translateX(-50%);border-radius:50%;background:rgba(67,43,21,.24);filter:blur(2px);z-index:-1}',
+    ".rt-duel-gun{display:block;width:100%;height:auto;transform:rotate(-2deg);filter:drop-shadow(0 3px 3px rgba(91,66,38,.24))}",
+    ".rt-duel-ai .rt-duel-gun{transform:scaleX(-1) rotate(2deg)}",
+    ".rt-duel-spent .rt-duel-gun{filter:drop-shadow(0 3px 3px rgba(91,66,38,.24)) saturate(.86)}",
+    ".rt-duel-pig{position:absolute;top:57%;width:58px;transform:translateY(-50%);z-index:3;display:flex;flex-direction:column;align-items:center;gap:1px}",
+    ".rt-duel-pig-ai{left:5px}",
+    ".rt-duel-pig-you{right:5px}",
+    ".rt-duel-pig-img{width:52px;height:52px;object-fit:contain;display:block;filter:drop-shadow(0 2px 2px rgba(91,66,38,.16))}",
+    ".rt-duel-pig-emoji{font-size:40px;line-height:52px}",
+    ".rt-duel-label{font-size:8.5px;font-weight:700;color:var(--ac-text-body,#725d42);white-space:nowrap;padding:1px 5px;border-radius:7px;background:rgba(255,251,231,.84);border:1px solid rgba(196,184,158,.55)}",
+    ".rt-duel-you .rt-duel-pig-you .rt-duel-pig-img,.rt-duel-you .rt-duel-pig-you .rt-duel-pig-emoji{filter:drop-shadow(0 0 5px rgba(25,200,185,.55))}",
+    ".rt-duel-ai .rt-duel-pig-ai .rt-duel-pig-img,.rt-duel-ai .rt-duel-pig-ai .rt-duel-pig-emoji{filter:drop-shadow(0 0 5px rgba(217,107,95,.5))}",
+    ".rt-duel-turn{position:absolute;left:50%;top:6px;transform:translateX(-50%);padding:2px 8px;border-radius:9px;border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);font-size:8.5px;font-weight:800;color:var(--ac-text-body,#725d42);white-space:nowrap;z-index:4}",
+    ".rt-duel-ammo{position:absolute;right:8px;bottom:6px;z-index:4;padding:2px 7px;border-radius:var(--ac-pill,50px);border:2px solid var(--ac-border-light,#e5dcc6);background:var(--ac-bg-input,#fffbe7);font-size:9px;color:var(--ac-text-body,#725d42);white-space:nowrap}",
+    ".rt-duel-ammo b{font-size:10px;color:var(--ac-text,#794f27)}",
     ".rt-lives-side{display:flex;align-items:center;gap:4px;min-width:0;font-size:10px;color:var(--ac-text,#794f27)}",
     ".rt-lives-you{justify-content:flex-end}",
     ".rt-lives-score{font-size:11px;font-weight:800;color:var(--ac-text,#794f27);font-variant-numeric:tabular-nums}",
@@ -2539,6 +2727,17 @@
         if (activeApp !== null && typeof activeApp.rerender === "function") activeApp.rerender();
       }
     });
+    if (activeApp !== null && activeApp.mode === "big") {
+      try {
+        const page = typeof localStorage !== "undefined" ? localStorage.getItem("dsh-piggy:roulette:big-page") : "";
+        if (page === "online") {
+          game.ui.page = "online";
+          online.ui.page = "lobby";
+        }
+        if (typeof localStorage !== "undefined") localStorage.removeItem("dsh-piggy:roulette:big-page");
+      } catch {
+      }
+    }
     return game;
   }
   function pageNode(app, current) {
@@ -2547,6 +2746,7 @@
       return online.ui.page === "table" ? renderOnlineTable(app, online, current) : renderOnlineLobby(app, online, current);
     }
     if (current.ui.page === "rules") return renderRules(app, current);
+    if (current.ui.page === "settings") return renderSettings(app, current);
     return renderTable(app, current);
   }
   function toastNode(app, text) {

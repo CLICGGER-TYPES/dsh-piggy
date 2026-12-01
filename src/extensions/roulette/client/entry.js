@@ -7,7 +7,7 @@
 import { createGame } from './game.js'
 import { createOnline } from './online-game.js'
 import { renderOnlineLobby, renderOnlineTable } from './online-pages.js'
-import { renderRules, renderTable } from './pages.js'
+import { renderRules, renderSettings, renderTable } from './pages.js'
 import { CSS } from './styles.js'
 
 const STYLE_ID = 'dsh-piggy-roulette-style'
@@ -43,6 +43,13 @@ function ensureGame() {
       if (activeApp !== null && typeof activeApp.rerender === 'function') activeApp.rerender()
     },
   })
+  if (activeApp !== null && activeApp.mode === 'big') {
+    try {
+      const page = typeof localStorage !== 'undefined' ? localStorage.getItem('dsh-piggy:roulette:big-page') : ''
+      if (page === 'online') { game.ui.page = 'online'; online.ui.page = 'lobby' }
+      if (typeof localStorage !== 'undefined') localStorage.removeItem('dsh-piggy:roulette:big-page')
+    } catch { /* 存储不可用时大窗口从牌桌开始 */ }
+  }
   return game
 }
 
@@ -52,6 +59,7 @@ function pageNode(app, current) {
     return online.ui.page === 'table' ? renderOnlineTable(app, online, current) : renderOnlineLobby(app, online, current)
   }
   if (current.ui.page === 'rules') return renderRules(app, current)
+  if (current.ui.page === 'settings') return renderSettings(app, current)
   return renderTable(app, current)
 }
 

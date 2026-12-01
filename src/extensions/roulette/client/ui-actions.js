@@ -24,5 +24,16 @@ export function createUiActions({ ui, rerender }) {
       ui.settingsOpen = !ui.settingsOpen
       rerender()
     },
+    openSettings(from) {
+      ui.settingsFrom = from || ui.page
+      ui.page = 'settings'
+      ui.menu = false
+      rerender()
+    },
+    closeSettings() {
+      ui.page = ui.settingsFrom === 'settings' ? 'table' : ui.settingsFrom
+      ui.settingsFrom = 'table'
+      rerender()
+    },
   }
 }

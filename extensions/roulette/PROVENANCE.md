@@ -1,7 +1,8 @@
 # 左轮轮盘素材出处
 
-本扩展的 6 张图来自左轮轮盘 UI 重做原型 v6（`work/20261117-roulette-ui-redesign/art/export/`），
-由本机 Grok `image_gen` 生成、经用户审图采用；没有另画、没有用 MiniMax、没有改猪立绘。
+本扩展的 9 张图里，8 张来自左轮轮盘 UI 重做原型 v6（`work/20261117-roulette-ui-redesign/art/export/`），
+由本机 Grok `image_gen` 生成、经用户审图采用；另 1 张 `duel-west.webp` 是 Codex 内置 `image_gen` 现出的西部对决背景。
+没有另画、没有用 MiniMax、没有改猪立绘。
 
 ## 文件
 
@@ -15,6 +16,7 @@
 | `assets/chip-v1.webp` | chip-v1 | 底池筹码 | `08a8c450e5ab47f482a1c4d2be5e415674446eb59704045090a0f92320b194f3` |
 | `assets/revolver-spun-2c.png` | candidate-2c-spun-indicator | 转轮停稳后的整枪状态图（薄荷弧光） | `761e3a30d5b9486922604c712bfd30de8b4d741566e273343933631b2ee9e74f` |
 | `assets/revolver-smoke-3b.png` | candidate-3b-smoke | 开枪后的整枪状态图（灰烟与弹巢擦痕） | `dc0b50a860f3e6ce317265ba0a92ee3b795b4d113a5137a3f8a8e5d61fc728cb` |
+| `assets/duel-west.webp` | codex-western-duel | 转轮后整枪对峙的西部小镇背景 | `581bd561ee5f45e22d89fdeaaadcf2d7aa13f7e172a7fb80c31ed5bf13e0a3a1` |
 
 ## 来源与风格
 
@@ -34,6 +36,14 @@
 - sha256：`revolver-spun-2c.png` `761e3a30d5b9486922604c712bfd30de8b4d741566e273343933631b2ee9e74f`；`revolver-smoke-3b.png` `dc0b50a860f3e6ce317265ba0a92ee3b795b4d113a5137a3f8a8e5d61fc728cb`。同一组哈希登记在 `release/candidates/extensions/registry.json`、`registry-gitee.json` 与 `store/official-extensions.json`。
 - 用途：牌桌顶部整枪状态图。转轮停稳显示 2c，本局开过枪显示 3b；`revolver-v6.webp` 仍是静态底图，`cylinder-v4.webp` 仍是可点弹巢特写。
 - 牌桌先前的 6 张图出处和生成命令不变。
+
+## 西部对决背景（0.2.3）
+
+`duel-west.webp` 由 Codex 内置 `image_gen` 于 2026-12-02 生成，原始 PNG 1672 × 941，转成 1440 × 810 WebP（quality 86，90 KB）。提示词：
+
+> dusty Old West main street at high noon, cozy toy-like soft clay 3D illustration, wooden saloon and storefronts on both sides, hitching posts, barrels, one cactus, warm cream/sand/ochre with mint accent, no characters, no firearms, no text, no logos, open center for gameplay sprites, wide 16:9, readable at 292px.
+
+只用于转轮停稳后的对峙场景；枪是单独的小图层，不在背景图里。
 
 ## 许可
 
