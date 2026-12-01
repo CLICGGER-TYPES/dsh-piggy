@@ -33,6 +33,7 @@ export function mountRoulette(options = {}) {
         render = impl.render
       },
     },
+    ...(options.shellRoom ? { piggyShell: { room: options.shellRoom } } : {}),
   }
   runInNewContext(readFileSync(CLIENT_URL, 'utf8'), {
     window,
@@ -104,6 +105,8 @@ export function mountRoulette(options = {}) {
       dom.body.children.length = 0
       render(app)
     },
+    ...(options.onBig ? { openBig() { options.onBig() } } : {}),
+    ...(options.onRoom ? { openRoom() { options.onRoom() } } : {}),
   }
 
   function walk(visit) {

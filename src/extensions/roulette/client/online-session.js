@@ -7,6 +7,7 @@
 
 import { applyAction, createMatch, initialEvent, passFee, publicView } from '../online.js'
 import { clearRoomUi } from './match-state.js'
+import { roomChannel } from './room-channel.js'
 
 export const PING_MS = 5000
 export const SILENCE_MS = 20000
@@ -47,12 +48,10 @@ export function createOnlineSession(deps) {
   let lastOtherAt = 0
   // 打开窗口时房间里的最大事件号：之前的历史只回放视图，房主不再广播，避免把上一场复活。
   let baselineId = null
-
   const app = () => getApp()
 
   function bridge() {
-    const current = app()
-    return current && isObject(current.room) ? current.room : null
+    return roomChannel(app())
   }
 
   function authority() {
@@ -84,6 +83,7 @@ export function createOnlineSession(deps) {
     if (channel === null) return
     bound = true
     boundBridge = channel
+    ui.readOnly = channel.readOnly === true
     if (typeof channel.onUpdate === 'function') channel.onUpdate(onRoom)
     if (typeof channel.onClosed === 'function') channel.onClosed(onClosed)
     if (typeof channel.status === 'function') {

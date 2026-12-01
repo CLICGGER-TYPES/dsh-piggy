@@ -60,6 +60,7 @@ export function createGame(options = {}) {
   const ui = {
     page: 'table',
     rulesFrom: 'table',
+    settingsFrom: 'table',
     menu: false, settingsOpen: false,
     toast: '',
     arming: false,
@@ -219,6 +220,7 @@ export function createGame(options = {}) {
     ui.aiError = false
     ui.nextLoad = null
     ui.leaveConfirm = false
+    ui.menu = false
     toast('已离开牌桌')
     rerender()
   }
@@ -369,7 +371,6 @@ export function createGame(options = {}) {
     ui.rulesFrom = 'table'
     rerender()
   }
-
   return {
     ui,
     data,

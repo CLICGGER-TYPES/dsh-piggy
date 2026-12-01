@@ -58,16 +58,22 @@ export async function collectCopy() {
 
   add('table-setup', mountRoulette())
 
+  const settings = mountRoulette()
+  settings.click('data-op', 'settings')
+  add('settings', settings)
+
   const arming = mountRoulette()
-  arming.click('data-op', 'settings-toggle')
+  arming.click('data-op', 'settings')
   arming.click('data-op', 'load-5')
+  arming.byClass('rt-back').fire('click')
   arming.click('data-op', 'start')
   arming.click('data-op', 'load-random')
   add('table-arming', arming)
 
   const choice = mountRoulette()
-  choice.click('data-op', 'settings-toggle')
+  choice.click('data-op', 'settings')
   choice.click('data-op', 'load-5')
+  choice.byClass('rt-back').fire('click')
   choice.click('data-op', 'start')
   choice.click('data-op', 'load-random')
   choice.click('data-op', 'spin')
@@ -75,8 +81,6 @@ export async function collectCopy() {
   add('table-choice', choice)
 
   const menu = mountRoulette()
-  menu.click('data-op', 'more')
-  add('menu', menu)
   menu.click('data-op', 'four-mode')
   add('menu-four-mode', menu)
 
@@ -112,7 +116,6 @@ export async function collectCopy() {
   for (const state of states) {
     const m = mountRoulette()
     if (state.room) m.app.room = state.room
-    m.click('data-op', 'more')
     m.click('data-op', 'friend-mode')
     await Promise.resolve()
     await Promise.resolve()

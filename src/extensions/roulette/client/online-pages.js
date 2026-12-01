@@ -84,8 +84,27 @@ function roomLine(app, online, room) {
   return box
 }
 
+function openBigOnline(app, online, game) {
+  if (online.ui.room === null || online.opponent() === null) {
+    game.notify('还没联机，不能进入好友联机')
+    return
+  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem('dsh-piggy:roulette:big-page', 'online')
+  } catch { /* 存储不可用时大窗口仍能打开，只是回不到联机页 */ }
+  if (typeof app.openBig === 'function') { app.openBig(); return }
+  game.notify('联机牌桌需要桌面版大窗口')
+}
+
+function copyInvite(app, online, game) {
+  Promise.resolve(online.copyInvite()).then(function (result) {
+    game.notify(result?.ok === true ? (result.invite === true ? '邀请串已复制' : '房间码已复制') : '复制失败')
+  }, function () { game.notify('复制失败') })
+}
+
 export function renderOnlineLobby(app, online, game) {
   const data = game.data()
+  const readOnly = online.ui.readOnly === true
   const root = app.el('div', 'rt-page rt-online')
   root.appendChild(pageHead(app, data, '好友联机', '1v1 · 同一房间', '返回牌桌', function () {
     game.showPage('table')
@@ -93,11 +112,14 @@ export function renderOnlineLobby(app, online, game) {
   const room = online.ui.room
   if (room === null) {
     const empty = app.el('div', 'rt-empty')
-    empty.appendChild(app.el('p', null, online.ui.roomError || '还没有进入联机房间。'))
-    empty.appendChild(app.el('p', 'rt-tiny', app.room
-      ? '先在面板的联机房间里建房或加入，再回到这里。'
-      : '联机需要桌面版：网页版没有房间通道。'))
-    empty.appendChild(action(app, 'dp-btn rt-primary rt-wide', { 'data-op': 'online-refresh' }, '刷新房间状态', function () {
+    empty.appendChild(app.el('p', null, online.ui.roomError || '还没有联机房间。'))
+    empty.appendChild(app.el('p', 'rt-tiny', '先去主面板「联机」建房/加入，再回来选好友。'))
+    if (typeof app.openRoom === 'function') {
+      empty.appendChild(action(app, 'dp-btn rt-primary rt-wide', { 'data-op': 'online-room' }, '去联机房间', function () {
+        app.openRoom()
+      }))
+    }
+    empty.appendChild(action(app, 'dp-btn rt-wide', { 'data-op': 'online-refresh' }, '刷新', function () {
       online.refresh()
     }))
     root.appendChild(empty)
@@ -121,14 +143,29 @@ export function renderOnlineLobby(app, online, game) {
     return root
   }
   if (other === null) {
-    root.appendChild(app.el('p', 'rt-online-note', '等另一位朋友进房间后开局。'))
-    root.appendChild(action(app, 'dp-btn rt-wide', { 'data-op': 'online-refresh' }, '刷新', function () {
+    root.appendChild(app.el('p', 'rt-online-note', '房间已开，等好友进来；把邀请发给朋友。'))
+    const actions = app.el('div', 'rt-actions')
+    if (readOnly) actions.appendChild(action(app, 'dp-btn rt-wide', { 'data-op': 'online-copy' }, '复制邀请', function () {
+      copyInvite(app, online, game)
+    }))
+    actions.appendChild(action(app, 'dp-btn rt-wide', { 'data-op': 'online-refresh' }, '刷新', function () {
       online.refresh()
     }))
+    root.appendChild(actions)
     root.appendChild(footer(app, { onRules: function () { game.openRules('online') }, note: '真实金币 · 各扣各的' }))
     return root
   }
-  if (online.roomHost()) {
+  if (readOnly) {
+    const picked = app.el('div', 'rt-empty')
+    picked.appendChild(app.el('p', null, '检测到好友：' + (other.name ?? '小猪')))
+    picked.appendChild(app.el('p', 'rt-tiny', online.roomHost()
+      ? '进入牌桌后确认开局；已选好这位好友。'
+      : '等房主创建牌桌；进入联机牌桌后等待开局。'))
+    picked.appendChild(action(app, 'dp-btn rt-primary rt-wide', { 'data-op': 'online-enter' }, '进入联机牌桌', function () {
+      openBigOnline(app, online, game)
+    }))
+    root.appendChild(picked)
+  } else if (online.roomHost()) {
     root.appendChild(hostSettings(app, online, data))
   } else {
     const wait = app.el('div', 'rt-empty')

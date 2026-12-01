@@ -124,6 +124,8 @@ export function renderDownloadedApp(ui, key, mode) {
       mode: big ? 'big' : 'panel',
       // 桌面版外壳 0.6.5 以前没有大窗口，面板窗口又太小，就不给这个入口；网页版在页面里铺满。
       openBig: big || (desktopShell() !== null && !(desktopShell().ext && typeof desktopShell().ext.open === 'function')) ? undefined : function () { openBigApp(ui, key) },
+      // 联机扩展从面板直接切回主面板的「联机」页；没有房间时用它建房/加入。
+      openRoom: function () { ui.tab = 'room'; ui.renderContent() },
       closeBig: big ? function () { closeBigApp(ui) } : undefined,
       send: function (op, payload) { return ui.send('ext', { key: key, op: op, data: payload || {} }) },
       // 联机牌桌（外壳 0.6.8 起）：大窗口里才有；gameEvents 是最近 32 条，扩展按 event.id 去重。
