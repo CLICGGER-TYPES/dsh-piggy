@@ -17,6 +17,6 @@ test('release notes end with a contributor section', () => {
   assert.match(contributorSection(rc5), /- @WolalaQAQ（#144）/)
   assert.ok(!/@CLICGGER-TYPES|@clicgger/.test(contributorSection(rc5)), 'the maintainer is not listed as a contributor')
 
-  assert.match(contributorSection(notes('0.37.3-rc.6')), /本版无外部贡献者/)
+  assert.match(contributorSection(notes('0.37.3-rc.7')), /本版无外部贡献者/)
   assert.match(contributorSection(notes('0.34.0')), /- @tetezi/)
 })
