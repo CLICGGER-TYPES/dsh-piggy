@@ -11,7 +11,7 @@ function isObject(value) {
 
 export function roomChannel(app) {
   if (app && isObject(app.room)) return app.room
-  const host = typeof window !== 'undefined' ? window : null
+  const host = typeof window !== 'undefined' ? /** @type {any} */ (window) : null
   const room = host && isObject(host.piggyShell) && isObject(host.piggyShell.room) ? host.piggyShell.room : null
   if (room === null || typeof room.status !== 'function') return null
   const readOnly = {
