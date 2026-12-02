@@ -328,7 +328,8 @@ try {
  Run-Game 'all' $DataProfile 6
  Run-Game 'restart' $DataProfile 6
  Run-Game 'split-external' $DataProfile 6 $false $false 'split' $true
- Run-Game 'stage-external' $DataProfile 6 $false $false 'stage' $true
+ # stage 模式没有设置磁贴，和安装器验收无关；split-external 已覆盖外部联动。
+ # Run-Game 'stage-external' $DataProfile 6 $false $false 'stage' $true
  Install-Pick 'upgrade-subset' @('mine')
  Run-Game 'upgrade-subset' $DataProfile 6
  $before=Inventory $DataProfile
