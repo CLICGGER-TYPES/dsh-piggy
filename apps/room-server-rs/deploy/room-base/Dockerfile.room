@@ -1,0 +1,58 @@
+# syntax=docker/dockerfile:1
+# dsh-piggy room-server image (room-server 0.3.0+).
+#
+# Build from the repository root:
+#   docker build -f apps/room-server-rs/deploy/room-base/Dockerfile.room \
+#     -t dsh-piggy-room-server:dev .
+#
+# The runtime image is intentionally small: Debian slim + the static-ish Rust
+# binary + CA certificates. It does not contain a shell toolchain, Node, or
+# package manager caches.
+
+FROM rust:1.97-bookworm AS build
+WORKDIR /src
+
+COPY apps/room-server-rs/Cargo.toml apps/room-server-rs/Cargo.lock ./apps/room-server-rs/
+# Cache third-party dependencies with a placeholder binary. The real sources
+# are copied afterwards so changing a .rs file does not rebuild the world.
+RUN mkdir -p apps/room-server-rs/src \
+    && printf 'pub fn _placeholder() {}\n' > apps/room-server-rs/src/lib.rs \
+    && printf 'fn main() {}\n' > apps/room-server-rs/src/main.rs \
+    && cd apps/room-server-rs \
+    && cargo build --release --locked \
+    && rm -rf src
+
+COPY apps/room-server-rs/src ./apps/room-server-rs/src
+RUN cd apps/room-server-rs \
+    && find src -name '*.rs' -exec touch {} + \
+    && cargo build --release --locked
+
+FROM debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 dsh-piggy \
+    && groupadd --gid 10002 dsh-piggy-admin \
+    && useradd --uid 10001 --gid 10001 --groups dsh-piggy-admin \
+         --no-create-home --shell /usr/sbin/nologin dsh-piggy \
+    && install -d -m 0750 -o 10001 -g 10001 /etc/dsh-piggy /var/lib/dsh-piggy \
+    && install -d -m 0755 -o 10001 -g 10001 /run/dsh-piggy
+
+COPY --from=build /src/apps/room-server-rs/target/release/dsh-piggy-room-server /usr/local/bin/dsh-piggy-room-server
+COPY apps/room-server-rs/deploy/room-base/entrypoint-room.sh /usr/local/bin/dsh-piggy-room-entrypoint
+RUN chmod 0755 /usr/local/bin/dsh-piggy-room-server /usr/local/bin/dsh-piggy-room-entrypoint
+
+# UID/GID match install.sh and the compose file (10001). The admin group is
+# supplementary so the Unix socket can be created 0660 root:dsh-piggy-admin.
+USER 10001:10001
+EXPOSE 47824
+VOLUME ["/var/lib/dsh-piggy"]
+STOPSIGNAL SIGTERM
+
+# Requires room-server 0.3.0's `health` subcommand. Compose overrides this with
+# the same check; keeping it in the image makes plain `docker run` useful too.
+HEALTHCHECK --interval=15s --timeout=3s --retries=5 --start-period=10s \
+  CMD ["/usr/local/bin/dsh-piggy-room-server", "health", "--socket", "/run/dsh-piggy/admin.sock"]
+
+ENTRYPOINT ["/usr/local/bin/dsh-piggy-room-entrypoint"]

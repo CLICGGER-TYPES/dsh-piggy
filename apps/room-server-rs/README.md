@@ -218,6 +218,9 @@ dsh-piggy-room-server --version
 
 ## Docker
 
+> 一键 Compose/systemd 部署（room + 可选 authority + Caddy、备份/升级/回滚）见
+> [`deploy/README.md`](deploy/README.md)；目标接口为 room-server 0.3.0。
+
 从仓库根目录构建：
 
 ```bash

@@ -1,0 +1,11 @@
+[Unit]
+Description=daily dsh-piggy backup
+Documentation=file:/opt/dsh-piggy/README.md
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

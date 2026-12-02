@@ -1,0 +1,15 @@
+# Docker build context is the repository root for room-base images.
+# Keep the context small; Node, Rust, and desktop artifacts are never needed.
+.git
+.github
+node_modules
+**/node_modules
+**/target
+dist
+release
+apps/desktop
+client.js
+assets
+docs
+extensions
+test

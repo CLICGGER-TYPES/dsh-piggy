@@ -1,0 +1,44 @@
+[Unit]
+Description=dsh-piggy room authority (loopback only)
+Documentation=https://github.com/CLICGGER-TYPES/dsh-piggy/blob/main/apps/room-server-rs/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh-piggy
+Group=dsh-piggy
+WorkingDirectory=/opt/dsh-piggy
+EnvironmentFile=/etc/dsh-piggy/authority.env
+# install.sh replaces /usr/bin/node with the detected Node 20/22 binary.
+ExecStart=/usr/bin/node /opt/dsh-piggy/apps/room-authority/authority.mjs --listen 127.0.0.1 --port 47825
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/dsh-piggy /etc/dsh-piggy
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+# Do not set MemoryDenyWriteExecute=true here: Node/V8 needs JIT pages.
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=4096
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

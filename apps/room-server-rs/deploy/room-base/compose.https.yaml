@@ -1,0 +1,64 @@
+# dsh-piggy room-base: Caddy + automatic HTTPS overlay.
+#
+# Usage (normally via install.sh --domain ...):
+#   docker compose -f compose.yaml -f compose.https.yaml \
+#     --profile https --profile authority up -d
+#
+# Caddy shares the room container's network namespace. Therefore:
+#   - room listens on 127.0.0.1:47824, never 0.0.0.0;
+#   - Caddy proxies to 127.0.0.1:47824;
+#   - room trusts X-Forwarded-* only from 127.0.0.1/32;
+#   - 47824/47825 are never published. 80/443 are published on the room
+#     service because it owns the shared namespace.
+#
+# Caddy runs as root inside its container by default (it needs to bind 80/443
+# and manage /data). cap_drop ALL + NET_BIND_SERVICE + no-new-privileges still
+# bound the attack surface. The room and authority containers are non-root.
+
+services:
+  room:
+    environment:
+      # room listens only on loopback in this mode; Caddy shares its network
+      # namespace and is the sole ingress. trusted_proxies stays 127.0.0.1/32
+      # in room.toml.
+      DSH_PIGGY_SERVER_LISTEN: "127.0.0.1"
+      DSH_PIGGY_SERVER_PORT: "47824"
+      DSH_PIGGY_SERVER_PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+      DSH_PIGGY_SERVER_ALLOW_PUBLIC: "false"
+      DSH_PIGGY_SERVER_INSECURE_HTTP: "false"
+    ports:
+      - "80:80"
+      - "443:443"
+
+  caddy:
+    image: caddy:2.8
+    profiles: ["https"]
+    restart: unless-stopped
+    network_mode: "service:room"
+    depends_on:
+      room:
+        condition: service_healthy
+    environment:
+      DSH_PIGGY_DOMAIN: ${DSH_PIGGY_DOMAIN:?set DSH_PIGGY_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  caddy-data:
+  caddy-config:
