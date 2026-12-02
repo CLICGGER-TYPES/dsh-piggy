@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizeExtensions } from '../../../src/client/extensions.js'
-import { SNAPSHOT, contentOf, findByAttr, mount, openPanel, settle } from '../../helpers/bundle.js'
+import { SNAPSHOT, contentOf, findByAttr, findByClass, mount, openPanel, settle } from '../../helpers/bundle.js'
 
 const ext = (pomodoro, fishing) => [
   { key: 'pomodoro', label: '番茄钟', emoji: '🍅', description: '专注', on: pomodoro, apps: ['pomodoro'], dexSections: [], shopKinds: [] },
@@ -304,4 +304,39 @@ test('M3 旧快照没有 assetPacks 字段时整块隐藏，不报错', async ()
   assert.equal(findByAttr(contentOf(dom), 'data-ext-assets', 'pomodoro'), undefined)
   assert.equal(findByAttr(contentOf(dom), 'data-ext-assets', 'fishing'), undefined)
   assert.doesNotMatch(contentOf(dom).allText(), /动作包|音效包/)
+})
+
+test('扩展页 C：本地/在线分栏，默认只开关，管理态才显示删除', async () => {
+  const { dom } = await mount({ status: { ...SNAPSHOT, extensions: ext(true, true) } })
+  openExtensions(dom)
+  const root = findByClass(contentOf(dom), 'dp-ext-c')
+  assert.ok(root)
+  const localTab = findByAttr(root, 'data-ext-tab', 'local')
+  const onlineTab = findByAttr(root, 'data-ext-tab', 'online')
+  assert.match(localTab.className, /active/)
+  assert.equal(findByAttr(root, 'data-extension-toggle', 'fishing') !== undefined, true)
+  assert.equal(findByClass(root, 'dp-ext-manage-actions').children.length > 0, true, '删除/更新仍在 DOM 里，正常态由 CSS 收起')
+
+  onlineTab.fire('click')
+  let next = findByClass(contentOf(dom), 'dp-ext-c')
+  assert.match(findByAttr(next, 'data-ext-tab', 'online').className, /active/)
+  assert.match(next.allText(), /下载后回「本地」页开关/)
+
+  findByAttr(next, 'data-ext-tab', 'local').fire('click')
+  next = findByClass(contentOf(dom), 'dp-ext-c')
+  findByAttr(next, 'data-ext-manage', 'true').fire('click')
+  next = findByClass(contentOf(dom), 'dp-ext-c')
+  assert.match(next.className, /manage/)
+  assert.equal(findByAttr(next, 'data-ext-remove', 'fishing') !== undefined, true)
+
+  findByAttr(next, 'data-ext-manage', 'true').fire('click')
+})
+
+test('扩展页 C：一个扩展都没装时不显示管理入口', async () => {
+  const { dom } = await mount({ status: { ...SNAPSHOT, extensions: [
+    { key: 'pomodoro', label: '番茄钟', emoji: '🍅', on: true, installed: false, builtin: true, apps: [], dexSections: [], shopKinds: [] },
+  ] } })
+  openExtensions(dom)
+  assert.equal(findByAttr(contentOf(dom), 'data-ext-manage', 'true'), undefined)
+  assert.match(contentOf(dom).allText(), /一个扩展都没装/)
 })

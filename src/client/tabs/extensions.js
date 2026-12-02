@@ -24,6 +24,9 @@ var online = { loading: false, loaded: false, error: '', entries: /** @type {any
  * key 正在下、failed 上次失败的是谁、error 失败原因（留在卡片上，配一个「重试」）。
  */
 var download = { key: '', failed: '', error: '' }
+/** 扩展页当前分栏和管理态；面板轮询重绘后不能丢。 */
+var tab = 'local'
+var managing = false
 
 /** 点「下载 / 更新」：立刻变成「下载中…」，失败就留在卡片上等重试。 */
 function startInstall(ui, key) {
@@ -94,108 +97,164 @@ export function renderExtensionsTab(ui) {
   if (String(ui.tab).startsWith('ext:')) { renderDownloadedApp(ui, String(ui.tab).slice(4)); return }
   const external = isExternalMode(ui.view)
   if (!external && (!online.loaded || online.stamp !== stampOf(ui.view))) loadOnline(ui, false)
-  ui.content.appendChild(el('div', 'dp-ext-intro', external
-    ? '外部桌宠模式下只显示已安装扩展；开关会转发到桌面版，安装、更新和删除请到桌面版。'
-    : '用不上的玩法可以关掉，数据留着随时恢复；删除会连数据一起清掉，以后可以在下面重新装。'))
+  if (external) { tab = 'local'; managing = false }
 
-  ui.content.appendChild(el('div', 'dp-ext-section', '本地扩展'))
-  var local = ui.view.extensions.filter(function (extension) { return extension.installed })
-  if (local.length === 0) ui.content.appendChild(el('div', 'dp-ext-later', '一个扩展都没装'))
-  for (var i = 0; i < local.length; i += 1) ui.content.appendChild(localCard(ui, local[i], external))
-  if (external) {
-    ui.content.appendChild(el('div', 'dp-ext-later', '安装、更新和删除扩展请到桌面版；这里的开关仍然可用。'))
-    return
+  const local = ui.view.extensions.filter(function (extension) { return extension.installed })
+  if (local.length === 0) managing = false
+  const onlineEntries = online.entries.filter(function (entry) {
+    return !local.some(function (extension) { return extension.key === entry.key })
+  })
+  const root = el('div', 'dp-ext dp-ext-c' + (managing ? ' manage' : ''))
+
+  if (!external) {
+    const bar = el('div', 'dp-ext-bar')
+    const tabs = el('div', 'dp-ext-tabs')
+    tabs.appendChild(tabButton(ui, 'local', '本地 ' + local.length))
+    tabs.appendChild(tabButton(ui, 'online', online.loaded ? '在线 ' + onlineEntries.length : '在线'))
+    bar.appendChild(tabs)
+    if (tab === 'local' && local.length > 0) {
+      const manageBtn = button('dp-ext-manage', { 'data-ext-manage': 'true', 'aria-pressed': String(managing) }, function () {
+        managing = !managing
+        ui.renderContent()
+      })
+      manageBtn.textContent = managing ? '完成' : '管理'
+      bar.appendChild(manageBtn)
+    }
+    root.appendChild(bar)
   }
-  ui.content.appendChild(importCard(ui))
 
-  var head = el('div', 'dp-ext-section dp-ext-online-head')
-  head.appendChild(el('span', null, '在线扩展'))
-  var refresh = button('dp-mini dp-mini-plain', { 'data-ext-refresh': 'true' }, function () { loadOnline(ui, true); ui.renderContent() })
-  refresh.textContent = online.loading ? '读取中…' : '🔄 刷新'
-  refresh.disabled = online.loading
-  head.appendChild(refresh)
-  ui.content.appendChild(head)
-  renderOnline(ui)
+  const localPage = el('div', 'dp-ext-page' + (tab === 'local' || external ? ' active' : ''))
+  localPage.setAttribute('data-ext-page', 'local')
+  localPage.appendChild(el('p', 'dp-ext-intro', external
+    ? '外部桌宠模式只显示已安装扩展；安装、更新和删除请到桌面版。'
+    : managing ? '管理模式：更新或删除；开关暂时收起。' : '默认只开关；更新或删除点「管理」。'))
+  if (external) {
+    for (let i = 0; i < local.length; i += 1) localPage.appendChild(localRow(ui, local[i], true))
+    localPage.appendChild(el('div', 'dp-ext-later', '安装、更新和删除扩展请到桌面版；这里的开关仍然可用。'))
+  } else {
+    for (let i = 0; i < local.length; i += 1) localPage.appendChild(localRow(ui, local[i], false))
+    if (local.length === 0) localPage.appendChild(el('div', 'dp-ext-later', '一个扩展都没装'))
+    localPage.appendChild(importCard(ui))
+    localPage.appendChild(el('p', 'dp-ext-footnote', '开关只暂停，数据保留；删除会清空该玩法数据。'))
+  }
+  root.appendChild(localPage)
+
+  if (!external) {
+    const onlinePage = el('div', 'dp-ext-page' + (tab === 'online' ? ' active' : ''))
+    onlinePage.setAttribute('data-ext-page', 'online')
+    onlinePage.appendChild(el('p', 'dp-ext-intro', '下载后回「本地」页开关；在线目录只显示未安装的扩展。'))
+    const head = el('div', 'dp-ext-online-head')
+    const refresh = button('dp-mini dp-mini-plain', { 'data-ext-refresh': 'true' }, function () { loadOnline(ui, true); ui.renderContent() })
+    refresh.textContent = online.loading ? '读取中…' : '🔄 刷新'
+    refresh.disabled = online.loading
+    head.appendChild(refresh)
+    onlinePage.appendChild(head)
+    renderOnline(ui, onlinePage, onlineEntries)
+    root.appendChild(onlinePage)
+  }
+  ui.content.appendChild(root)
 }
 
-function localCard(ui, extension, external) {
-  var card = el('div', 'dp-set dp-ext-card')
-  card.setAttribute('data-extension', extension.key)
-  var head = el('div', 'dp-set-head')
-  head.appendChild(el('span', 'dp-ext-emoji', extension.emoji))
-  head.appendChild(el('b', null, extension.label + (extension.builtin ? '' : ' ' + extension.version) + (extension.local ? ' · 本地导入' : '')))
-  if (extension.description) head.appendChild(el('small', 'dp-dim', extension.description))
-  card.appendChild(head)
-  var note = extension.on ? closingNote(ui.view, extension.key) : ''
-  if (note) card.appendChild(el('div', 'dp-ext-note', note))
-  if (extension.error) card.appendChild(el('div', 'dp-ext-note', '加载出错：' + extension.error))
-  if (download.failed === extension.key) card.appendChild(el('div', 'dp-ext-note', '没装上：' + download.error))
-  var assetPacks = renderAssetPacks(ui, extension)
-  if (assetPacks !== null) card.appendChild(assetPacks)
-  var newer = online.entries.find(function (entry) { return entry.key === extension.key && entry.update === true })
+function tabButton(ui, key, label) {
+  const node = button('dp-ext-tab' + (tab === key ? ' active' : ''), { 'data-ext-tab': key }, function () {
+    tab = key
+    if (key === 'online') managing = false
+    ui.renderContent()
+  })
+  node.textContent = label
+  return node
+}
 
-  // 开关和删除并排放在卡片左下（rc.1 反馈）。
-  var row = el('div', 'dp-ext-actions')
-  var toggle = button('dp-switch', { 'data-extension-toggle': extension.key, 'aria-pressed': String(extension.on) }, function () {
+function localRow(ui, extension, external) {
+  const row = el('div', 'dp-ext-row')
+  row.setAttribute('data-extension', extension.key)
+  if (extension.description) row.setAttribute('title', extension.description)
+  const head = el('div', 'dp-ext-row-head')
+  head.appendChild(el('span', 'dp-ext-emoji', extension.emoji))
+  const meta = el('div', 'dp-ext-row-copy')
+  const version = extension.builtin ? '' : extension.version ? ' ' + extension.version : ''
+  const name = el('b', null, extension.label + version + (extension.local ? ' · 本地导入' : ''))
+  meta.appendChild(name)
+  const sub = extension.builtin ? '内置玩法' : extension.description || '扩展'
+  meta.appendChild(el('small', 'dp-ext-row-sub', sub))
+  head.appendChild(meta)
+  const actions = el('div', 'dp-ext-actions')
+  const toggle = button('dp-switch', { 'data-extension-toggle': extension.key, 'aria-pressed': String(extension.on) }, function () {
     ui.send('setExtension', { key: extension.key, on: !extension.on })
   })
   toggle.appendChild(el('span', 'dp-switch-knob'))
   toggle.appendChild(el('span', 'dp-switch-text', extension.on ? '开' : '关'))
-  row.appendChild(toggle)
+  actions.appendChild(toggle)
+  const manageActions = el('div', 'dp-ext-manage-actions')
+  const newer = online.entries.find(function (entry) { return entry.key === extension.key && entry.update === true })
   if (newer && !external) {
-    var update = button('dp-mini', { 'data-ext-update': extension.key }, function () { startInstall(ui, extension.key) })
-    update.textContent = installLabel(extension.key, '更新到 ' + str(newer.version, ''))
+    const update = button('dp-mini', { 'data-ext-update': extension.key }, function () { startInstall(ui, extension.key) })
+    update.textContent = installLabel(extension.key, '更新')
     update.disabled = download.key !== ''
-    row.appendChild(update)
+    manageActions.appendChild(update)
   }
-  if (external) {
-    card.appendChild(el('div', 'dp-ext-note', '安装、更新和删除在桌面版管理'))
-  } else if (confirming === extension.key) {
-    row.appendChild(el('span', 'dp-ext-warn', '删掉会清空' + (CLEARS[extension.key] ?? '它的数据') + '，确定吗？'))
-    var yes = button('dp-mini dp-ext-danger', { 'data-ext-remove-yes': extension.key }, function () {
-      confirming = null
-      online.loaded = false
-      ui.send('removeExtension', { key: extension.key })
-    })
-    yes.textContent = '删除'
-    var no = button('dp-mini dp-mini-plain', { 'data-ext-remove-no': extension.key }, function () { confirming = null; ui.renderContent() })
-    no.textContent = '算了'
-    row.appendChild(yes)
-    row.appendChild(no)
-  } else {
-    var remove = button('dp-mini dp-mini-plain dp-ext-remove', { 'data-ext-remove': extension.key }, function () { confirming = extension.key; ui.renderContent() })
-    remove.textContent = '删除'
-    row.appendChild(remove)
+  if (!external) {
+    if (confirming === extension.key) {
+      const yes = button('dp-mini dp-ext-danger', { 'data-ext-remove-yes': extension.key }, function () {
+        confirming = null
+        online.loaded = false
+        ui.send('removeExtension', { key: extension.key })
+      })
+      yes.textContent = '删除'
+      const no = button('dp-mini dp-mini-plain', { 'data-ext-remove-no': extension.key }, function () { confirming = null; ui.renderContent() })
+      no.textContent = '算了'
+      manageActions.appendChild(yes)
+      manageActions.appendChild(no)
+    } else {
+      const remove = button('dp-mini dp-mini-plain dp-ext-remove', { 'data-ext-remove': extension.key }, function () { confirming = extension.key; ui.renderContent() })
+      remove.textContent = '删除'
+      manageActions.appendChild(remove)
+    }
   }
-  card.appendChild(row)
-  return card
+  actions.appendChild(manageActions)
+  row.appendChild(head)
+  row.appendChild(actions)
+
+  const note = extension.on ? closingNote(ui.view, extension.key) : ''
+  if (note) row.appendChild(el('div', 'dp-ext-row-note', note))
+  if (extension.error) row.appendChild(el('div', 'dp-ext-row-note', '加载出错：' + extension.error))
+  if (download.failed === extension.key) row.appendChild(el('div', 'dp-ext-row-note', '没装上：' + download.error))
+  if (confirming === extension.key) {
+    row.appendChild(el('div', 'dp-ext-confirm', '删掉会清空' + (CLEARS[extension.key] ?? '它的数据') + '，确定吗？'))
+  }
+  const assetPacks = renderAssetPacks(ui, extension)
+  if (assetPacks !== null) {
+    const extra = el('div', 'dp-ext-extra')
+    extra.appendChild(assetPacks)
+    row.appendChild(extra)
+  }
+  return row
 }
 
-function renderOnline(ui) {
-  if (!online.loaded) { ui.content.appendChild(el('div', 'dp-ext-later', '正在读取在线扩展……')); return }
-  var installed = {}
-  for (var i = 0; i < ui.view.extensions.length; i += 1) if (ui.view.extensions[i].installed) installed[ui.view.extensions[i].key] = true
-  var entries = online.entries.filter(function (entry) { return !installed[entry.key] })
-  if (online.error && entries.length === 0) { ui.content.appendChild(el('div', 'dp-ext-later', '读不到在线扩展目录（' + online.error + '），稍后点刷新')); return }
-  if (entries.length === 0) { ui.content.appendChild(el('div', 'dp-ext-later', '在线的扩展都装好了，以后有新的会出现在这里')); return }
-  for (var k = 0; k < entries.length; k += 1) {
-    (function (entry) {
-      var card = el('div', 'dp-set dp-ext-card')
-      card.setAttribute('data-online-extension', entry.key)
-      var head = el('div', 'dp-set-head')
-      head.appendChild(el('span', 'dp-ext-emoji', str(entry.emoji, '🧩')))
-      head.appendChild(el('b', null, str(entry.label, entry.key) + (entry.builtin ? ' · 内置' : ' ' + str(entry.version, ''))))
-      var get = button('dp-mini', { 'data-ext-install': entry.key }, function () { startInstall(ui, entry.key) })
-      get.textContent = installLabel(entry.key, entry.builtin ? '重新安装' : '下载')
-      get.disabled = downloading(entry.key) || download.key !== '' || (entry.blocked !== null && entry.blocked !== undefined)
-      head.appendChild(get)
-      if (entry.description) head.appendChild(el('small', 'dp-dim', str(entry.description, '')))
-      card.appendChild(head)
-      if (download.failed === entry.key) card.appendChild(el('div', 'dp-ext-note', '没装上：' + download.error))
-      if (entry.blocked === 'game-too-old') card.appendChild(el('div', 'dp-ext-note', '需要游戏 v' + str(entry.minGame, '') + '，先更新游戏'))
-      else if (entry.builtin) card.appendChild(el('div', 'dp-ext-note', '代码在游戏里，装回来不用下载，从零开始'))
-      else if (downloading(entry.key)) card.appendChild(el('div', 'dp-ext-note', '正在下载，网络慢的时候要等一会儿'))
-      ui.content.appendChild(card)
-    })(entries[k])
+function renderOnline(ui, page, entries) {
+  if (!online.loaded) { page.appendChild(el('div', 'dp-ext-later', '正在读取在线扩展……')); return }
+  if (online.error && entries.length === 0) { page.appendChild(el('div', 'dp-ext-later', '读不到在线扩展目录（' + online.error + '），稍后点刷新')); return }
+  if (entries.length === 0) { page.appendChild(el('div', 'dp-ext-later', '在线的扩展都装好了，以后有新的会出现在这里')); return }
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
+    const row = el('div', 'dp-ext-row')
+    row.setAttribute('data-online-extension', entry.key)
+    if (entry.description) row.setAttribute('title', str(entry.description, ''))
+    const head = el('div', 'dp-ext-row-head')
+    head.appendChild(el('span', 'dp-ext-emoji', str(entry.emoji, '🧩')))
+    const meta = el('div', 'dp-ext-row-copy')
+    meta.appendChild(el('b', null, str(entry.label, entry.key) + (entry.builtin ? ' · 内置' : ' ' + str(entry.version, ''))))
+    meta.appendChild(el('small', 'dp-ext-row-sub', str(entry.description, '') || (entry.builtin ? '内置玩法' : '在线扩展')))
+    head.appendChild(meta)
+    const get = button('dp-mini', { 'data-ext-install': entry.key }, function () { startInstall(ui, entry.key) })
+    get.textContent = installLabel(entry.key, entry.builtin ? '重新安装' : '下载')
+    get.disabled = downloading(entry.key) || download.key !== '' || (entry.blocked !== null && entry.blocked !== undefined)
+    head.appendChild(get)
+    row.appendChild(head)
+    if (download.failed === entry.key) row.appendChild(el('div', 'dp-ext-row-note', '没装上：' + download.error))
+    if (entry.blocked === 'game-too-old') row.appendChild(el('div', 'dp-ext-row-note', '需要游戏 v' + str(entry.minGame, '') + '，先更新游戏'))
+    else if (entry.builtin) row.appendChild(el('div', 'dp-ext-row-note', '代码在游戏里，装回来不用下载，从零开始'))
+    else if (downloading(entry.key)) row.appendChild(el('div', 'dp-ext-row-note', '正在下载，网络慢的时候要等一会儿'))
+    page.appendChild(row)
   }
 }
