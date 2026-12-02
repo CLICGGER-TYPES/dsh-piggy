@@ -60,21 +60,6 @@ function Click-Element($Element) {
  Write-Host ('Native click: '+$identity.name+' @ '+$r.ToString())
  Mouse-Point ([int]($r.X+$r.Width/2)) ([int]($r.Y+$r.Height/2))
 }
-function Click-Id($Root,[int]$Id) {
- # First paint can finish after the top-level window appears (especially on
- # Windows Server 2025 runners); wait for the button to exist and enable.
- $deadline = [DateTime]::UtcNow.AddSeconds(30)
- do {
-  $handle = [PiggyNative]::GetDlgItem([IntPtr]$Root.Current.NativeWindowHandle,$Id)
-  if ($handle -ne [IntPtr]::Zero -and [PiggyNative]::IsWindowEnabled($handle)) {
-   $r = [PiggyNative+Rect]::new(); [void][PiggyNative]::GetWindowRect($handle,[ref]$r)
-   Mouse-Point (($r.Left+$r.Right)/2) (($r.Top+$r.Bottom)/2)
-   return
-  }
-  Start-Sleep -Milliseconds 200
- } while ([DateTime]::UtcNow -lt $deadline)
- throw "Dialog button $Id unavailable after 30s"
-}
 function Find-Window([int]$ProcessId) {
  $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ProcessId)
  $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
@@ -93,7 +78,7 @@ function Find-InstallerWindow($Process) {
   if ($item.Current.ClassName -ne '#32770' -and $item.Current.Name -notmatch 'dsh-piggy') { continue }
   if ($ids -contains $item.Current.ProcessId -or $item.Current.Name -match 'dsh-piggy') {
    # Ignore the short-lived extraction splash: the real wizard has a Next
-   # button (ID 1). Returning a splash made Click-Id wait on a dead handle.
+   # button (ID 1). Returning a splash would make the caller wait on a dead handle.
    $handle = [PiggyNative]::GetDlgItem([IntPtr]$item.Current.NativeWindowHandle,1)
    if ($handle -eq [IntPtr]::Zero) {
     Write-Host ('Installer candidate without Next: pid=' + $item.Current.ProcessId + ' class=' + $item.Current.ClassName + ' name=' + $item.Current.Name)
@@ -115,6 +100,16 @@ function Find-InstallerWindow($Process) {
 function Controls($Root,$Type) {
  $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$Type)
  return @($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition))
+}
+function Button-IfAny($Root,[string]$Pattern) {
+ $buttons = @(Controls $Root ([System.Windows.Automation.ControlType]::Button) | Where-Object {
+  $_.Current.Name -match $Pattern -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0
+ })
+ return ($buttons | Select-Object -First 1)
+}
+function Click-Button($Root,[string]$Pattern) {
+ $button = Wait-Until { Button-IfAny $Root $Pattern } ('button ' + $Pattern) 30
+ Click-Element $button
 }
 function Extension-Checks($Root) {
  return @(Controls $Root ([System.Windows.Automation.ControlType]::CheckBox) | Where-Object { $_.Current.Name -in @($Catalog.items.label) })
@@ -141,7 +136,7 @@ function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$
  for ($page=0;$page -lt 8;$page++) {
   $checks=Extension-Checks $root
   if ($checks.Count -eq $Catalog.items.Count) { break }
-  Click-Id $root 1
+  Click-Button $root 'Next|下一步'
  }
  if ($checks.Count -ne $Catalog.items.Count) { Screenshot ($Name+'-missing-page') $root; throw "Expected $($Catalog.items.Count) optional-extension checkboxes, found $($checks.Count)" }
  foreach ($check in $checks) { if (Is-Checked $check) { throw 'Extension checked by default' } }
@@ -152,8 +147,8 @@ function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$
   if ($check.Current.Name -in @($Catalog.items | Where-Object key -in $Keys | ForEach-Object label)) { Click-Element $check }
  }
  if ($Back) {
-  Click-Id $root 3
-  Click-Id $root 1
+  Click-Button $root 'Back|上一步|<'
+  Click-Button $root 'Next|下一步'
   $checks=Extension-Checks $root
   foreach ($check in $checks) {
    $expected=$check.Current.Name -in @($Catalog.items | Where-Object key -in $Keys | ForEach-Object label)
@@ -162,24 +157,19 @@ function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$
  }
  Screenshot ($Name+'-options') $root
  if ($Cancel) {
-  Click-Id $root 2
+  Click-Button $root 'Cancel|取消'
   Start-Sleep -Milliseconds 400
   $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$proc.Id)
   foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)) {
-   $yes=[PiggyNative]::GetDlgItem([IntPtr]$window.Current.NativeWindowHandle,6)
-   if ($yes -ne [IntPtr]::Zero) { Click-Id $window 6; break }
+   $yes=Button-IfAny $window 'Yes|是'
+   if ($yes) { Click-Element $yes; break }
   }
  } else {
-  Click-Id $root 1
-  Wait-Until {
-   $button=[PiggyNative]::GetDlgItem([IntPtr]$root.Current.NativeWindowHandle,1)
-   if ($button -eq [IntPtr]::Zero -or -not [PiggyNative]::IsWindowEnabled($button)) { return $false }
-   $element=[System.Windows.Automation.AutomationElement]::FromHandle($button)
-   return $element.Current.Name -match 'Finish|完成'
-  } 'installer completion' 180 | Out-Null
+  Click-Button $root 'Next|下一步'
+  Wait-Until { Button-IfAny $root 'Finish|完成' } 'installer completion' 180 | Out-Null
   foreach ($check in (Controls $root ([System.Windows.Automation.ControlType]::CheckBox))) { if (Is-Checked $check) { Click-Element $check } }
   Screenshot ($Name+'-finish') $root
-  Click-Id $root 1
+  Click-Button $root 'Finish|完成'
  }
  if (-not $proc.WaitForExit(30000)) { throw 'Installer did not exit' }
  if ($before -ne (Inventory $DataProfile)) { throw 'NSIS changed game save or installed extensions' }
