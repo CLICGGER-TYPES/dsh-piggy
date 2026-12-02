@@ -60,10 +60,19 @@ function Click-Element($Element) {
  Mouse-Point ([int]($r.X+$r.Width/2)) ([int]($r.Y+$r.Height/2))
 }
 function Click-Id($Root,[int]$Id) {
- $handle = [PiggyNative]::GetDlgItem([IntPtr]$Root.Current.NativeWindowHandle,$Id)
- if ($handle -eq [IntPtr]::Zero -or -not [PiggyNative]::IsWindowEnabled($handle)) { throw "Dialog button $Id unavailable" }
- $r = [PiggyNative+Rect]::new(); [void][PiggyNative]::GetWindowRect($handle,[ref]$r)
- Mouse-Point (($r.Left+$r.Right)/2) (($r.Top+$r.Bottom)/2)
+ # First paint can finish after the top-level window appears (especially on
+ # Windows Server 2025 runners); wait for the button to exist and enable.
+ $deadline = [DateTime]::UtcNow.AddSeconds(30)
+ do {
+  $handle = [PiggyNative]::GetDlgItem([IntPtr]$Root.Current.NativeWindowHandle,$Id)
+  if ($handle -ne [IntPtr]::Zero -and [PiggyNative]::IsWindowEnabled($handle)) {
+   $r = [PiggyNative+Rect]::new(); [void][PiggyNative]::GetWindowRect($handle,[ref]$r)
+   Mouse-Point (($r.Left+$r.Right)/2) (($r.Top+$r.Bottom)/2)
+   return
+  }
+  Start-Sleep -Milliseconds 200
+ } while ([DateTime]::UtcNow -lt $deadline)
+ throw "Dialog button $Id unavailable after 30s"
 }
 function Find-Window([int]$ProcessId) {
  $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ProcessId)
