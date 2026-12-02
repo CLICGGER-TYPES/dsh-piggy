@@ -131,12 +131,16 @@ function Inventory([string]$Directory) {
 function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$Back=$false) {
  $before=Inventory $DataProfile
  $proc=Start-Process -FilePath $Installer -ArgumentList "/CURRENTUSER /D=$AppDir" -PassThru
+ $script:InstallerProc=$proc
  $root=Wait-Until { Find-InstallerWindow $proc } 'installer window' 60
  $checks=@()
  for ($page=0;$page -lt 8;$page++) {
   $checks=Extension-Checks $root
   if ($checks.Count -eq $Catalog.items.Count) { break }
   Click-Button $root 'Next|下一步'
+  Start-Sleep -Seconds 2
+  try { Screenshot ('after-next-' + $page) $root } catch { Write-Host ('after-next screenshot failed: ' + $_.Exception.Message) }
+  try { $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { @{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;id=$_.Current.AutomationId;enabled=$_.Current.IsEnabled;rect=$_.Current.BoundingRectangle.ToString()} } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out ('after-next-' + $page + '.json')) -Encoding UTF8 } catch {}
  }
  if ($checks.Count -ne $Catalog.items.Count) { Screenshot ($Name+'-missing-page') $root; throw "Expected $($Catalog.items.Count) optional-extension checkboxes, found $($checks.Count)" }
  foreach ($check in $checks) { if (Is-Checked $check) { throw 'Extension checked by default' } }
@@ -362,6 +366,12 @@ try {
  } catch {}
  try {
   [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { @{name=$_.Current.Name;class=$_.Current.ClassName;pid=$_.Current.ProcessId;rect=$_.Current.BoundingRectangle.ToString();offscreen=$_.Current.IsOffscreen} } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'failure-windows.json') -Encoding UTF8
+ } catch {}
+ try {
+  if ($script:InstallerProc) { @{hasExited=$script:InstallerProc.HasExited;exitCode=$(if ($script:InstallerProc.HasExited) { $script:InstallerProc.ExitCode } else { $null })} | ConvertTo-Json | Set-Content (Join-Path $Out 'installer-process.json') -Encoding UTF8 }
+ } catch {}
+ try {
+  if (Test-Path $AppDir) { Get-ChildItem $AppDir -File -Recurse | Select-Object -First 200 | ForEach-Object { $_.FullName.Substring($AppDir.Length) } | Set-Content (Join-Path $Out 'failure-appdir.txt') -Encoding UTF8 }
  } catch {}
  @{ok=$false;error=$_.Exception.ToString();cases=$Results} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Out 'report.json') -Encoding UTF8
  throw
