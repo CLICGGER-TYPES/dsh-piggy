@@ -169,7 +169,7 @@ function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$
    if ($yes) { Click-Element $yes; break }
   }
  } else {
-  Click-Button $root 'Next|下一步'
+  Click-Button $root 'Install|安装|Next|下一步'
   Wait-Until { Button-IfAny $root 'Finish|完成' } 'installer completion' 180 | Out-Null
   foreach ($check in (Controls $root ([System.Windows.Automation.ControlType]::CheckBox))) { if (Is-Checked $check) { Click-Element $check } }
   Screenshot ($Name+'-finish') $root
