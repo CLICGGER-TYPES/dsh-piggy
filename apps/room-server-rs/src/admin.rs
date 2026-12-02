@@ -53,6 +53,7 @@ pub struct PlayerRecord {
     pub player_key: Option<String>,
     pub machine_code: Option<String>,
     pub pig_id: Option<String>,
+    pub install_id: Option<String>,
     pub client_ip: Option<String>,
     pub joined_at: Option<String>,
 }
@@ -64,6 +65,7 @@ pub struct KickTarget {
     pub player_key: Option<String>,
     pub machine_code: Option<String>,
     pub pig_id: Option<String>,
+    pub install_id: Option<String>,
     pub client_ip: Option<String>,
 }
 
@@ -74,6 +76,7 @@ impl KickTarget {
             &self.player_key,
             &self.machine_code,
             &self.pig_id,
+            &self.install_id,
             &self.client_ip,
         ]
         .iter()
@@ -202,6 +205,7 @@ struct KickArgs {
     player_key: Option<String>,
     machine_code: Option<String>,
     pig_id: Option<String>,
+    install_id: Option<String>,
     ip: Option<String>,
     reason: Option<String>,
     #[serde(default)]
@@ -392,11 +396,12 @@ impl AdminService {
             player_key: args.player_key.clone(),
             machine_code: args.machine_code.clone(),
             pig_id: args.pig_id.clone(),
+            install_id: args.install_id.clone(),
             client_ip: args.ip.clone(),
         };
         if target.count() != 1 {
             return Err(AdminFailure::bad_request(
-                "kick 需要且只允许一个目标：playerId/playerKey/machineCode/pigId/ip",
+                "kick 需要且只允许一个目标：playerId/playerKey/machineCode/pigId/installId/ip",
             ));
         }
         self.ensure_audit_ready()?;
@@ -406,6 +411,12 @@ impl AdminService {
                 "kick --ban 需要 --reason",
             ));
         }
+        // 先校验 ban 目标，避免“人已踢掉、封禁却写失败”的半成功状态。
+        let ban_target = if args.ban {
+            Some(ban_target_from_kick(&args)?)
+        } else {
+            None
+        };
         let outcome = match self.room.kick(&target, args.reason.as_deref()) {
             Ok(outcome) => outcome,
             Err(failure) => {
@@ -437,8 +448,7 @@ impl AdminService {
             .map_err(|error| AdminFailure::new("audit-failed", error))?;
 
         let mut banned = Value::Null;
-        if args.ban {
-            let (kind, value) = ban_target_from_kick(&args)?;
+        if let Some((kind, value)) = ban_target {
             let reason = args.reason.clone().unwrap_or_default();
             let view = self
                 .moderation
@@ -751,7 +761,7 @@ impl AdminService {
             "version": version_text(),
             "build": build_info(),
             "target": format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
-            "protocol": 1,
+            "protocol": 2,
         }))
     }
 
@@ -779,7 +789,10 @@ impl AdminService {
                 pig_id: Some(value.to_string()),
                 ..Default::default()
             },
-            BanKind::Install => return 0,
+            BanKind::Install => KickTarget {
+                install_id: Some(value.to_string()),
+                ..Default::default()
+            },
         };
         self.room
             .kick(&target, Some("banned"))
@@ -828,11 +841,14 @@ fn ban_target_from_kick(args: &KickArgs) -> Result<(BanKind, String), AdminFailu
     if let Some(value) = &args.pig_id {
         return Ok((BanKind::Pig, value.clone()));
     }
+    if let Some(value) = &args.install_id {
+        return Ok((BanKind::Install, value.clone()));
+    }
     if let Some(value) = &args.ip {
         return Ok((BanKind::Ip, value.clone()));
     }
     Err(AdminFailure::bad_request(
-        "kick --ban 不能按 playerId 永久封禁；请用 playerKey/machineCode/pigId/ip",
+        "kick --ban 不能按 playerId 永久封禁；请用 playerKey/machineCode/pigId/installId/ip",
     ))
 }
 
@@ -1155,6 +1171,8 @@ enum AdminCommand {
         machine_code: Option<String>,
         #[arg(long = "pig")]
         pig_id: Option<String>,
+        #[arg(long = "install")]
+        install_id: Option<String>,
         #[arg(long)]
         ip: Option<String>,
         #[arg(long)]
@@ -1404,6 +1422,7 @@ fn cli_request(command: &AdminCommand) -> Result<(String, Map<String, Value>), S
             player_key,
             machine_code,
             pig_id,
+            install_id,
             ip,
             reason,
             ban,
@@ -1412,6 +1431,7 @@ fn cli_request(command: &AdminCommand) -> Result<(String, Map<String, Value>), S
             insert_opt(&mut args, "playerKey", player_key);
             insert_opt(&mut args, "machineCode", machine_code);
             insert_opt(&mut args, "pigId", pig_id);
+            insert_opt(&mut args, "installId", install_id);
             insert_opt(&mut args, "ip", ip);
             insert_opt(&mut args, "reason", reason);
             if *ban {

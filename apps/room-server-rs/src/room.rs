@@ -1,6 +1,7 @@
 //! 内存房间状态、令牌、长轮询、照顾事件与清理。
 
 use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,10 +12,16 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{oneshot, watch};
 
+use crate::config::{LogFormat, LogLevel, LoggingConfig};
+use crate::moderation::{
+    normalize_install_id, normalize_machine_code, normalize_pig_id, normalize_player_key,
+    JoinIdentity,
+};
+use crate::net::ip_filter_matches;
 use crate::protocol::{
     care_stats_json, exact_keys, normalize_care_intent, normalize_care_stats, normalize_emote,
     normalize_position, normalize_profile, profile_json, truncate_utf16, valid_room_host,
-    CareIntent, CareStats, Profile, ROOM_MAX_PLAYERS,
+    CareIntent, CareStats, Profile,
 };
 use crate::room_code::normalize_room_code;
 use crate::util::{iso8601_now, json_number, json_safe_integer, now_ms, random_uuid_v4};
@@ -120,6 +127,9 @@ pub struct RoomOptions {
     pub trust_proxy: bool,
     pub authority: bool,
     pub join_limit: Option<JoinLimit>,
+    pub max_players: usize,
+    pub idle_timeout: Duration,
+    pub logging: LoggingConfig,
     pub log: bool,
 }
 
@@ -128,6 +138,9 @@ pub struct Player {
     pub key: [u8; 32],
     pub id: String,
     pub client_id: String,
+    pub identity: JoinIdentity,
+    pub client_ip: Option<IpAddr>,
+    pub peer_ip: Option<IpAddr>,
     pub profile: Profile,
     pub x: f64,
     pub y: f64,
@@ -142,6 +155,34 @@ pub struct Player {
     pub rev: u64,
     pub game_seq: u64,
     pub game_window: Option<(Instant, u32)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayerInfo {
+    pub id: String,
+    pub client_id: String,
+    pub name: String,
+    pub identity: JoinIdentity,
+    pub client_ip: Option<IpAddr>,
+    pub peer_ip: Option<IpAddr>,
+    pub joined_at: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct KickFilter {
+    pub player_id: Option<String>,
+    pub player_key: Option<String>,
+    pub machine_code: Option<String>,
+    pub pig_id: Option<String>,
+    pub install_id: Option<String>,
+    pub client_ip: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct KickReport {
+    pub matched: usize,
+    pub already_left: bool,
+    pub removed: Vec<PlayerInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -204,6 +245,7 @@ struct RateEntry {
 }
 
 struct Poll {
+    player_id: String,
     since: u64,
     sender: oneshot::Sender<PollWake>,
 }
@@ -305,6 +347,14 @@ impl Room {
         self.options.trust_proxy
     }
 
+    pub fn max_players(&self) -> usize {
+        self.options.max_players
+    }
+
+    pub fn idle_timeout(&self) -> Duration {
+        self.options.idle_timeout
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<Option<String>> {
         self.shutdown.subscribe()
     }
@@ -319,6 +369,81 @@ impl Room {
 
     pub fn player_count(&self) -> usize {
         self.inner.lock().expect("room lock").players.len()
+    }
+
+    pub fn player_views(&self) -> Vec<PlayerInfo> {
+        let inner = self.inner.lock().expect("room lock");
+        let mut players: Vec<&Player> = inner.players.iter().collect();
+        players.sort_by_key(|player| player.joined_at);
+        players.iter().map(|player| player_info(player)).collect()
+    }
+
+    pub fn player_info(&self, player_id: &str) -> Option<PlayerInfo> {
+        let inner = self.inner.lock().expect("room lock");
+        inner
+            .players
+            .iter()
+            .find(|player| player.id == player_id)
+            .map(player_info)
+    }
+
+    /// 按目标移除会话，并立即关闭该玩家的长轮询（410 poll_reason）。
+    /// 目标不存在是幂等的：matched=0, already_left=true。
+    pub fn kick(self: &Arc<Self>, filter: &KickFilter, poll_reason: &str) -> KickReport {
+        let normalized = NormalizedKickFilter::new(filter);
+        let mut waiters = Vec::new();
+        let mut removed = Vec::new();
+        let mut scheduled = false;
+        {
+            let mut inner = self.inner.lock().expect("room lock");
+            if inner.closing {
+                return KickReport {
+                    matched: 0,
+                    already_left: true,
+                    removed: Vec::new(),
+                };
+            }
+            let mut index = 0;
+            while index < inner.players.len() {
+                if !normalized.matches(&inner.players[index]) {
+                    index += 1;
+                    continue;
+                }
+                let player = inner.players.remove(index);
+                if player.host {
+                    inner.host_id = None;
+                }
+                let info = player_info(&player);
+                let polls = std::mem::take(&mut inner.polls);
+                let mut keep = HashMap::new();
+                for (id, poll) in polls {
+                    if poll.player_id == player.id {
+                        waiters.push(poll.sender);
+                    } else {
+                        keep.insert(id, poll);
+                    }
+                }
+                inner.polls = keep;
+                removed.push(info);
+            }
+            if !removed.is_empty() {
+                scheduled = bump_locked(&mut inner);
+            }
+        }
+        for sender in waiters {
+            let _ = sender.send(PollWake::Closed(poll_reason.to_string()));
+        }
+        if scheduled {
+            self.spawn_flush();
+        }
+        if !removed.is_empty() {
+            self.log("room player kicked");
+        }
+        KickReport {
+            matched: removed.len(),
+            already_left: removed.is_empty(),
+            removed,
+        }
     }
 
     pub fn snapshot(&self) -> Value {
@@ -381,6 +506,25 @@ impl Room {
         code_input: &str,
         profile_value: &Value,
     ) -> Result<JoinResult, ApiError> {
+        self.join_with_identity(
+            client_id,
+            code_input,
+            profile_value,
+            JoinIdentity::default(),
+            None,
+            None,
+        )
+    }
+
+    pub fn join_with_identity(
+        self: &Arc<Self>,
+        client_id: String,
+        code_input: &str,
+        profile_value: &Value,
+        identity: JoinIdentity,
+        client_ip: Option<IpAddr>,
+        peer_ip: Option<IpAddr>,
+    ) -> Result<JoinResult, ApiError> {
         let Some(candidate) = normalize_room_code(code_input) else {
             return Err(ApiError::new(401, "room-code-invalid"));
         };
@@ -402,7 +546,7 @@ impl Room {
         if inner.closing {
             return Err(ApiError::new(503, "room-closed"));
         }
-        if inner.players.len() >= ROOM_MAX_PLAYERS {
+        if inner.players.len() >= self.options.max_players.max(1) {
             return Err(ApiError::new(429, "room-full"));
         }
         if inner
@@ -418,6 +562,9 @@ impl Room {
             key,
             id: id.clone(),
             client_id,
+            identity,
+            client_ip,
+            peer_ip,
             profile,
             x: spawn_x(index),
             y: 0.15 + (index % 3) as f64 * 0.14,
@@ -451,7 +598,7 @@ impl Room {
         })
     }
 
-    /// 校验 token；返回玩家 id。顺带更新 lastSeen，超过 30 秒按 Node 版移除。
+    /// 校验 token；返回玩家 id。顺带更新 lastSeen，超过配置的 idle 时间按 Node 版移除。
     pub fn authenticate(self: &Arc<Self>, token: &str) -> Result<String, ApiError> {
         let key = sha256_bytes(token.as_bytes());
         let now = now_ms();
@@ -464,7 +611,8 @@ impl Room {
             let Some(index) = inner.players.iter().position(|player| player.key == key) else {
                 return Err(ApiError::new(401, "unauthorized"));
             };
-            if now.saturating_sub(inner.players[index].last_seen_at) > ROOM_IDLE.as_millis() as u64
+            if now.saturating_sub(inner.players[index].last_seen_at)
+                > self.options.idle_timeout.as_millis() as u64
             {
                 let player = inner.players.remove(index);
                 removed_idle = true;
@@ -512,7 +660,14 @@ impl Room {
                 let poll_id = inner.next_poll_id;
                 inner.next_poll_id += 1;
                 let (sender, receiver) = oneshot::channel();
-                inner.polls.insert(poll_id, Poll { since, sender });
+                inner.polls.insert(
+                    poll_id,
+                    Poll {
+                        player_id: player_id.to_string(),
+                        since,
+                        sender,
+                    },
+                );
                 (None, poll_id, Some(receiver))
             }
         };
@@ -945,7 +1100,7 @@ impl Room {
 
     pub fn sweep_idle(self: &Arc<Self>) {
         let now = now_ms();
-        let cutoff = now.saturating_sub(ROOM_IDLE.as_millis() as u64);
+        let cutoff = now.saturating_sub(self.options.idle_timeout.as_millis() as u64);
         let mut removed = 0usize;
         let mut scheduled = false;
         let mut host_left = false;
@@ -1008,8 +1163,20 @@ impl Room {
     }
 
     fn log(&self, message: &str) {
-        if self.options.log {
-            println!("{} [room] {}", iso8601_now(), message);
+        if !self.options.log || !log_level_allows(self.options.logging.level, LogLevel::Info) {
+            return;
+        }
+        match self.options.logging.format {
+            LogFormat::Json => println!(
+                "{}",
+                json!({
+                    "ts": iso8601_now(),
+                    "level": "info",
+                    "event": "room",
+                    "message": message,
+                })
+            ),
+            LogFormat::Text => println!("{} [room] {}", iso8601_now(), message),
         }
     }
 
@@ -1076,6 +1243,113 @@ impl Drop for PollCleanup {
     }
 }
 
+fn log_level_allows(configured: LogLevel, event: LogLevel) -> bool {
+    fn rank(level: LogLevel) -> u8 {
+        match level {
+            LogLevel::Debug => 0,
+            LogLevel::Info => 1,
+            LogLevel::Warn => 2,
+            LogLevel::Error => 3,
+        }
+    }
+    rank(event) >= rank(configured)
+}
+
+fn player_info(player: &Player) -> PlayerInfo {
+    PlayerInfo {
+        id: player.id.clone(),
+        client_id: player.client_id.clone(),
+        name: player.profile.name.clone(),
+        identity: player.identity.clone(),
+        client_ip: player.client_ip,
+        peer_ip: player.peer_ip,
+        joined_at: player.joined_at,
+    }
+}
+
+/// 只在匹配时归一化一次；非法目标值直接视为“不匹配”，而不是报错。
+struct NormalizedKickFilter {
+    player_id: Option<String>,
+    player_key: Option<String>,
+    machine_code: Option<String>,
+    pig_id: Option<String>,
+    install_id: Option<String>,
+    client_ip: Option<String>,
+    has_criterion: bool,
+    invalid: bool,
+}
+
+impl NormalizedKickFilter {
+    fn new(filter: &KickFilter) -> Self {
+        let has_criterion = filter.player_id.is_some()
+            || filter.player_key.is_some()
+            || filter.machine_code.is_some()
+            || filter.pig_id.is_some()
+            || filter.install_id.is_some()
+            || filter.client_ip.is_some();
+        let mut invalid = false;
+        let mut normalize = |value: &Option<String>, f: fn(&str) -> Result<String, String>| {
+            match value.as_deref() {
+                Some(raw) => match f(raw) {
+                    Ok(value) => Some(value),
+                    Err(_) => {
+                        invalid = true;
+                        None
+                    }
+                },
+                None => None,
+            }
+        };
+        Self {
+            player_id: filter.player_id.clone(),
+            player_key: normalize(&filter.player_key, normalize_player_key),
+            machine_code: normalize(&filter.machine_code, normalize_machine_code),
+            pig_id: normalize(&filter.pig_id, normalize_pig_id),
+            install_id: normalize(&filter.install_id, normalize_install_id),
+            client_ip: filter.client_ip.clone(),
+            has_criterion,
+            invalid,
+        }
+    }
+
+    fn matches(&self, player: &Player) -> bool {
+        if !self.has_criterion || self.invalid {
+            return false;
+        }
+        if let Some(player_id) = &self.player_id {
+            if &player.id != player_id {
+                return false;
+            }
+        }
+        if let Some(player_key) = &self.player_key {
+            if player.identity.player_key.as_deref() != Some(player_key.as_str()) {
+                return false;
+            }
+        }
+        if let Some(machine_code) = &self.machine_code {
+            if player.identity.machine_code.as_deref() != Some(machine_code.as_str()) {
+                return false;
+            }
+        }
+        if let Some(pig_id) = &self.pig_id {
+            if player.identity.pig_id.as_deref() != Some(pig_id.as_str()) {
+                return false;
+            }
+        }
+        if let Some(install_id) = &self.install_id {
+            if player.identity.install_id.as_deref() != Some(install_id.as_str()) {
+                return false;
+            }
+        }
+        if let Some(client_ip) = &self.client_ip {
+            if !ip_filter_matches(client_ip, player.client_ip) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 fn expected_hosts(host: &str, advertised_port: Option<u16>, port: u16) -> Vec<String> {
     let external_port = advertised_port.unwrap_or(port);
     let mut hosts = vec![
@@ -1125,6 +1399,8 @@ fn body_locked(code: &str, inner: &Inner) -> Value {
             "version": inner.version,
             "hostId": inner.host_id,
             "caps": ["game"],
+            "protocol": 2,
+            "features": ["identity", "moderation", "game", "care"],
             "authority": if inner.authority { "server" } else { "host" },
         },
         "players": players.iter().map(|player| public_player(player)).collect::<Vec<_>>(),
@@ -1234,6 +1510,9 @@ mod tests {
                 trust_proxy: false,
                 authority: false,
                 join_limit: None,
+                max_players: crate::protocol::ROOM_MAX_PLAYERS,
+                idle_timeout: ROOM_IDLE,
+                logging: LoggingConfig::default(),
                 log: false,
             },
             shutdown,

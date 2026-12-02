@@ -542,6 +542,14 @@ pub fn exact_keys(value: &Value, keys: &[&str]) -> bool {
     map.len() == keys.len() && keys.iter().all(|key| map.contains_key(*key))
 }
 
+/// 只接受指定 key，但允许其中的可选 key 缺失（join 的 `identity`）。
+pub fn allowed_keys(value: &Value, keys: &[&str]) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.keys().all(|key| keys.contains(&key.as_str()))
+}
+
 pub fn truncate_utf16(value: &str, max: usize) -> String {
     String::from_utf16_lossy(&value.encode_utf16().take(max).collect::<Vec<_>>())
 }

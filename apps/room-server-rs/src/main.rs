@@ -3,19 +3,15 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use clap::Parser;
-use dsh_piggy_room_server::admin::{
-    AdminFailure, AdminRoom, AdminServer, AdminServerOptions, AdminService, KickOutcome,
-    KickTarget, PlayerRecord, ReloadHandler, RoomStatus,
-};
+use dsh_piggy_room_server::admin::{AdminServer, AdminServerOptions, AdminService, ReloadHandler};
 use dsh_piggy_room_server::audit::{events, AuditLog};
 use dsh_piggy_room_server::cli::{
     parse_public_url, parse_serve_args, version_text, CliOverrides, PublicUrl, HELP,
 };
 use dsh_piggy_room_server::config::{self, Config, ConfigSources, LoadedConfig};
 use dsh_piggy_room_server::moderation::{self, ModerationPaths, ModerationStore};
-use dsh_piggy_room_server::room::Room;
 use dsh_piggy_room_server::room_code::{format_room_code, generate_room_code, normalize_room_code};
-use dsh_piggy_room_server::server::{start_server, ServerOptions};
+use dsh_piggy_room_server::server::{start_server, RoomAdmin, ServerOptions, ServerServices};
 use dsh_piggy_room_server::tls::TlsMaterials;
 use dsh_piggy_room_server::util::now_ms;
 use serde::Serialize;
@@ -293,6 +289,16 @@ async fn serve(argv: &[String]) -> Result<(), String> {
 
     let authority_secret = loaded.authority_secret()?;
     let authority_enabled = !config.authority.url.is_empty();
+    let config_lock = Arc::new(RwLock::new(config.clone()));
+    let services = ServerServices {
+        moderation: management
+            .as_ref()
+            .map(|management| management.moderation.clone()),
+        audit: management
+            .as_ref()
+            .map(|management| management.audit.clone()),
+        config: Some(config_lock.clone()),
+    };
     let options = ServerOptions {
         code: code.clone(),
         listen_address: config.server.listen.clone(),
@@ -312,12 +318,13 @@ async fn serve(argv: &[String]) -> Result<(), String> {
         tls,
         log: true,
         join_limit: Some(Default::default()),
+        services,
+        ..Default::default()
     };
 
     let handle = start_server(options).await?;
     let port = handle.port();
 
-    let config_lock = Arc::new(RwLock::new(config.clone()));
     let mut admin_server = None;
     let mut runtime = None;
     if let Some(management) = management {
@@ -330,10 +337,10 @@ async fn serve(argv: &[String]) -> Result<(), String> {
             config_lock.clone(),
             management.moderation.clone(),
             management.audit.clone(),
-            Arc::new(RoomAdmin {
-                room: handle.room(),
-                config: config_lock.clone(),
-            }),
+            Arc::new(RoomAdmin::new(
+                handle.room(),
+                Some(management.audit.clone()),
+            )),
             Some(reloader.clone()),
             PathBuf::from(&config.admin.socket),
         ));
@@ -527,70 +534,6 @@ async fn run_until_shutdown(
 }
 
 // ---------------------------------------------------------------------------
-// Room admin adapter（kick 留给下一块接线）
-// ---------------------------------------------------------------------------
-
-struct RoomAdmin {
-    room: Arc<Room>,
-    config: Arc<RwLock<Config>>,
-}
-
-impl AdminRoom for RoomAdmin {
-    fn status(&self) -> RoomStatus {
-        let snapshot = self.room.snapshot();
-        let max_players = self
-            .config
-            .read()
-            .map(|config| config.room.max_players)
-            .unwrap_or_else(|_| dsh_piggy_room_server::protocol::ROOM_MAX_PLAYERS);
-        let players = snapshot
-            .get("players")
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or_else(|| self.room.player_count());
-        RoomStatus {
-            code: Some(format_room_code(self.room.code())),
-            persistent: self.room.persistent(),
-            players,
-            max_players,
-            closing: self.room.is_closing(),
-        }
-    }
-
-    fn players(&self) -> Vec<PlayerRecord> {
-        let snapshot = self.room.snapshot();
-        snapshot
-            .get("players")
-            .and_then(Value::as_array)
-            .map(|players| {
-                players
-                    .iter()
-                    .map(|player| PlayerRecord {
-                        player_id: player.get("id").and_then(Value::as_str).map(str::to_string),
-                        name: player
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        ..Default::default()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    fn kick(
-        &self,
-        _target: &KickTarget,
-        _reason: Option<&str>,
-    ) -> Result<KickOutcome, AdminFailure> {
-        Err(AdminFailure::new(
-            "kick-not-wired",
-            "Room kick 接口由下一块网络层接线；ban 已落盘，重启/重新 join 时生效",
-        ))
-    }
-}
-
-// ---------------------------------------------------------------------------
 // reload
 // ---------------------------------------------------------------------------
 
@@ -724,30 +667,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn room_admin_reports_snapshot_players() {
-        let (shutdown_tx, _) = tokio::sync::watch::channel(None);
-        let room = Room::new(
-            dsh_piggy_room_server::room::RoomOptions {
-                code: "7K2M".to_string(),
-                advertised_host: "127.0.0.1".to_string(),
-                advertised_port: None,
-                actual_port: 47_824,
-                persistent: true,
-                trust_proxy: false,
-                authority: false,
-                join_limit: None,
-                log: false,
-            },
-            shutdown_tx,
-        )
-        .expect("room");
-        let admin = RoomAdmin {
-            room,
-            config: Arc::new(RwLock::new(Config::default())),
+    fn startup_info_serializes() {
+        let info = StartupInfo {
+            ok: true,
+            code: "PIG-7K2M".to_string(),
+            invite: "http://127.0.0.1:47824/#PIG-7K2M".to_string(),
+            listen: "127.0.0.1:47824".to_string(),
+            public_url: None,
+            protocol: "http",
+            persistent: true,
+            tls: false,
+            version: version_text(),
+            management: true,
         };
-        let status = admin.status();
-        assert_eq!(status.code.as_deref(), Some("PIG-7K2M"));
-        assert_eq!(status.players, 0);
-        assert!(admin.kick(&KickTarget::default(), None).is_err());
+        let value = serde_json::to_value(info).expect("json");
+        assert_eq!(value["ok"], true);
     }
 }

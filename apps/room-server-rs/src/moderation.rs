@@ -406,7 +406,7 @@ pub struct ReloadOutcome {
     pub counts: ModerationCounts,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JoinIdentity {
     pub player_key: Option<String>,
     pub machine_code: Option<String>,
@@ -572,6 +572,18 @@ impl ModerationStore {
         let counts = counts_locked(&next);
         *state = next;
         Ok(ReloadOutcome { changed, counts })
+    }
+
+    /// 只检查 IP 封禁；join 在读取 body 前先调用，尽早拒绝。
+    pub fn is_ip_banned(&self, ip: IpAddr) -> bool {
+        let now = now_ms();
+        let state = self.state.read().expect("moderation lock");
+        state.banned_ips.entries.iter().any(|entry| {
+            expires_active(entry.expires_at.as_deref(), now)
+                && Ipv4Cidr::parse(&entry.cidr)
+                    .map(|cidr| cidr.contains(ip))
+                    .unwrap_or(false)
+        })
     }
 
     /// 判定顺序：IP 封禁 -> playerKey -> machineCode -> pigId/installId -> 白名单。

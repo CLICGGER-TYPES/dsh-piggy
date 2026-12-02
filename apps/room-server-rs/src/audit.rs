@@ -25,6 +25,7 @@ pub mod events {
     pub const RELOAD: &str = "reload";
     pub const AUTH_FAIL: &str = "auth_fail";
     pub const RATE_LIMIT: &str = "rate_limit";
+    pub const PROXY_HEADER_INVALID: &str = "proxy_header_invalid";
     pub const CONFIG_ERROR: &str = "config_error";
     pub const BAN_EXPIRED: &str = "ban_expired";
 }
