@@ -99,10 +99,10 @@ function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$
  $checks=@()
  for ($page=0;$page -lt 8;$page++) {
   $checks=Extension-Checks $root
-  if ($checks.Count -eq 5) { break }
+  if ($checks.Count -eq $Catalog.items.Count) { break }
   Click-Id $root 1
  }
- if ($checks.Count -ne 5) { Screenshot ($Name+'-missing-page') $root; throw 'Five optional-extension checkboxes not found' }
+ if ($checks.Count -ne $Catalog.items.Count) { Screenshot ($Name+'-missing-page') $root; throw "Expected $($Catalog.items.Count) optional-extension checkboxes, found $($checks.Count)" }
  foreach ($check in $checks) { if (Is-Checked $check) { throw 'Extension checked by default' } }
  $rect=$root.Current.BoundingRectangle
  foreach ($check in $checks) {
