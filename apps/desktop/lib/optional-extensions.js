@@ -4,7 +4,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-const KEYS = new Set(['farm', 'mine', 'blindbox', 'gacha', 'pig-puzzle'])
+// Keep in page order with scripts/pack-optional-extensions.mjs; roulette joined 2026-12-02.
+const KEYS = new Set(['farm', 'mine', 'blindbox', 'gacha', 'pig-puzzle', 'roulette'])
 const HASH = /^[a-f0-9]{64}$/
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 

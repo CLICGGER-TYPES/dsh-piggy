@@ -1,13 +1,13 @@
 // @ts-check
 /**
- * 把五个官方扩展打成「随 Windows 安装包提供」的离线包（用户 2026-10-27：扩展随安装包，发夸克）。
+ * 把六个官方扩展打成「随 Windows 安装包提供」的离线包（用户 2026-10-27：扩展随安装包，发夸克）。
  *
  * 输入只有源码树里的 `extensions/<key>/`：复用发布时的同一套 `extensionFiles` + `makeBundle`
  * （store/ext-import.js），所以安装器里的包和发行页上的 `.piggyext` 结构完全一致，
  * 游戏端能直接用现有本地导入/在线下载的 `parseBundle` 拆开。
  *
  * 产物（默认写到 apps/desktop/build/optional-extensions/）：
- * - `ext-<key>-<version>.piggyext` ×5（farm、mine、blindbox、gacha、pig-puzzle）
+ * - `ext-<key>-<version>.piggyext` ×6（farm、mine、blindbox、gacha、pig-puzzle、roulette）
  * - `catalog.json`：`{ "version": 1, "items": [{ key, label, version, file, sha256 }] }`
  *   运行时按 key 找包、按 sha256 认包；sha256 是整包文件的哈希。
  * - `strings.json`：安装页文案，字段名一律英文（title/subtitle/keepNote/...），
@@ -38,10 +38,11 @@ export const OPTIONAL_EXTENSIONS = [
   { key: 'blindbox', note: '寻访、收藏与摆件。' },
   { key: 'gacha', note: '扭蛋收集玩法。' },
   { key: 'pig-puzzle', note: '随机棋盘与三次机会玩法。' },
+  { key: 'roulette', note: '6 巢左轮，1v1 联机；未安装时游戏内仍可从在线扩展安装。' },
 ]
 
-/** 安装页固定五项（UI 2026-10-27 已确认）。 */
-export const OPTIONAL_EXTENSION_COUNT = 5
+/** 安装页固定六项（2026-10-27 五项 + 2026-12-02 左轮）。 */
+export const OPTIONAL_EXTENSION_COUNT = 6
 export const CATALOG_VERSION = 1
 export const STRINGS_VERSION = 1
 export const OPTIONAL_DIR_NAME = 'optional-extensions'
@@ -56,12 +57,13 @@ export const PAGE_STRINGS = {
   keepNote: '只补缺少项；已有版本和进度保留，未勾选不删除。',
   builtinNote: '番茄钟和钓鱼为内置玩法，无需另选。',
   updateNote: '已有安装：只补缺少项，保留原版本和进度。',
+  selectAll: '全选',
 }
 
 const sha256 = buffer => createHash('sha256').update(buffer).digest('hex')
 
 /**
- * 生成五个扩展包 + catalog.json + strings.json，并写出 NSIS 用的 generated.nsh。
+ * 生成六个扩展包 + catalog.json + strings.json，并写出 NSIS 用的 generated.nsh。
  * @param {{ root?: string, outDir?: string, generatedDir?: string }} [options]
  */
 export function buildOptionalExtensions(options = {}) {
@@ -125,6 +127,7 @@ export function renderStrings(items) {
     keepNote: PAGE_STRINGS.keepNote,
     builtinNote: PAGE_STRINGS.builtinNote,
     updateNote: PAGE_STRINGS.updateNote,
+    selectAll: PAGE_STRINGS.selectAll,
     items: items.map(item => {
       const spec = OPTIONAL_EXTENSIONS.find(entry => entry.key === item.key)
       if (spec === undefined) throw new Error(`strings: 未知扩展 ${item.key}`)
@@ -157,6 +160,7 @@ export function renderNsis(strings, catalog, catalogPath = '') {
     `!define OPTEXT_NOTE_KEEP ${nsisString(strings.keepNote)}`,
     `!define OPTEXT_NOTE_BUILTIN ${nsisString(strings.builtinNote)}`,
     `!define OPTEXT_NOTE_UPDATE ${nsisString(strings.updateNote)}`,
+    `!define OPTEXT_SELECT_ALL ${nsisString(strings.selectAll)}`,
     '',
   ]
   strings.items.forEach((item, index) => {

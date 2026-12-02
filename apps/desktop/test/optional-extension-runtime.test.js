@@ -63,6 +63,16 @@ test('fresh pig defers; hatch installs only selected official bundles without ne
   assert.deepEqual(json(join(f.directory, 'installer-extensions.json')).done, ['gacha', 'pig-puzzle'])
 })
 
+test('roulette 0.2.3 imports from the offline installer selection', async t => {
+  const f = setup(t, ['roulette'])
+  await post(f.runtime, 'hatch')
+  const result = await f.installer().apply(true)
+  assert.equal(result.ok, true, JSON.stringify(result.failures))
+  assert.deepEqual(result.installed, ['roulette'])
+  assert.equal(json(join(f.directory, 'extensions', 'roulette', 'manifest.json')).version, '0.2.3')
+  assert.equal(f.fetches(), 0)
+})
+
 test('empty selection neither hatches nor writes a receipt', async t => {
   const f = setup(t, [])
   assert.equal((await f.installer().apply()).changed, false)

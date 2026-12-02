@@ -1,4 +1,4 @@
-; Optional extensions page for the full Windows installer (2026-10-27).
+; Optional extensions page for the full Windows installer (2026-10-27; six items since 2026-12-02).
 ;
 ; Loaded through electron-builder 26.15.3 `nsis.include` (see electron-builder.optional.cjs).
 ; Hooks used (documented by the official templates we build against):
@@ -13,8 +13,12 @@
 ; makensis source encoding out of the picture.
 ;
 ; Behaviour contract (docs/design/windows-optional-extensions-20261027.md):
-; - five checkboxes, all unchecked by default, never restored from a previous
+; - six checkboxes, all unchecked by default, never restored from a previous
 ;   selection, never auto-selected in silent installs;
+; - the keep/update note and the builtin note sit above the list; the per-item
+;   notes only appear in native Win32 tooltips on hover;
+; - the select-all checkbox is page-local: it is never persisted and leaving
+;   the page commits the six individual checkbox states;
 ; - customInstall only writes $INSTDIR\resources\optional-extensions:
 ;   catalog.json + the selected .piggyext files + selection.json
 ;   {"version":1,"keys":[...]}; an empty selection writes an empty array;
@@ -37,17 +41,37 @@
 !define OPTEXT_TARGET_DIR "$INSTDIR\resources\optional-extensions"
 !define OPTEXT_SOURCE_DIR "${BUILD_RESOURCES_DIR}\optional-extensions"
 
+; Win32 tooltip control. The installer is 32-bit, so TOOLINFOW is 48 bytes
+; (UINT/UINT/HWND/UINT_PTR/RECT/HINSTANCE/LPWSTR/LPARAM/void*).
+!define OPTEXT_TOOLINFO_SIZE 48
+!define OPTEXT_TTM_ADDTOOLW 0x0432
+!define OPTEXT_TTF_IDISHWND 0x0001
+!define OPTEXT_TTF_SUBCLASS 0x0010
+!define OPTEXT_TTS_ALWAYSTIP 0x0001
+!define OPTEXT_TTS_NOPREFIX 0x0080
+!define OPTEXT_TT_STYLE 0x80000000|${OPTEXT_TTS_ALWAYSTIP}|${OPTEXT_TTS_NOPREFIX}
+
 Var /GLOBAL optExtDialog
 Var /GLOBAL optExtCb0
 Var /GLOBAL optExtCb1
 Var /GLOBAL optExtCb2
 Var /GLOBAL optExtCb3
 Var /GLOBAL optExtCb4
+Var /GLOBAL optExtCb5
 Var /GLOBAL optExtSel0
 Var /GLOBAL optExtSel1
 Var /GLOBAL optExtSel2
 Var /GLOBAL optExtSel3
 Var /GLOBAL optExtSel4
+Var /GLOBAL optExtSel5
+Var /GLOBAL optExtAll
+Var /GLOBAL optExtTip
+Var /GLOBAL optExtTip0
+Var /GLOBAL optExtTip1
+Var /GLOBAL optExtTip2
+Var /GLOBAL optExtTip3
+Var /GLOBAL optExtTip4
+Var /GLOBAL optExtTip5
 Var /GLOBAL optExtKeys
 Var /GLOBAL optExtFile
 
@@ -59,7 +83,97 @@ Var /GLOBAL optExtFile
   StrCpy $optExtSel2 ""
   StrCpy $optExtSel3 ""
   StrCpy $optExtSel4 ""
+  StrCpy $optExtSel5 ""
 !macroend
+
+; Set all six item checkboxes; used by the select-all checkbox only.
+!macro OPTEXT_SET_ALL STATE
+  ${NSD_SetState} $optExtCb0 ${STATE}
+  ${NSD_SetState} $optExtCb1 ${STATE}
+  ${NSD_SetState} $optExtCb2 ${STATE}
+  ${NSD_SetState} $optExtCb3 ${STATE}
+  ${NSD_SetState} $optExtCb4 ${STATE}
+  ${NSD_SetState} $optExtCb5 ${STATE}
+!macroend
+
+; Create one tooltip tool for a checkbox. TOOLINFO and its inline text are one
+; allocation; TTF_SUBCLASS lets the tooltip itself track mouse enter/leave, so
+; the installer needs no custom message loop or window subclass.
+!macro OPTEXT_ADD_TOOLTIP CONTROL NOTE STORE
+  System::Call '*(i ${OPTEXT_TOOLINFO_SIZE}, i ${OPTEXT_TTF_IDISHWND}|${OPTEXT_TTF_SUBCLASS}, p $optExtDialog, p ${CONTROL}, i 0, i 0, i 0, i 0, i 0, p 0, p 0, p 0, p 0, &t256 ${NOTE}) p .r0'
+  StrCpy ${STORE} $r0
+  IntPtrOp $R0 $r0 + ${OPTEXT_TOOLINFO_SIZE}
+  System::Call "*$r0(i ${OPTEXT_TOOLINFO_SIZE}, i ${OPTEXT_TTF_IDISHWND}|${OPTEXT_TTF_SUBCLASS}, p $optExtDialog, p ${CONTROL}, i 0, i 0, i 0, i 0, i 0, p 0, p $R0, p 0, p 0)"
+  ${If} $optExtTip != ""
+    System::Call 'user32::SendMessageW(p $optExtTip, i ${OPTEXT_TTM_ADDTOOLW}, p 0, p r0)'
+  ${EndIf}
+!macroend
+
+!macro OPTEXT_FREE_TOOLTIP STORE
+  ${If} ${STORE} != ""
+    System::Free ${STORE}
+    StrCpy ${STORE} ""
+  ${EndIf}
+!macroend
+
+Function optExtDropTooltips
+  ${If} $optExtTip != ""
+    System::Call 'user32::DestroyWindow(p $optExtTip)'
+    StrCpy $optExtTip ""
+  ${EndIf}
+  !insertmacro OPTEXT_FREE_TOOLTIP $optExtTip0
+  !insertmacro OPTEXT_FREE_TOOLTIP $optExtTip1
+  !insertmacro OPTEXT_FREE_TOOLTIP $optExtTip2
+  !insertmacro OPTEXT_FREE_TOOLTIP $optExtTip3
+  !insertmacro OPTEXT_FREE_TOOLTIP $optExtTip4
+  !insertmacro OPTEXT_FREE_TOOLTIP $optExtTip5
+FunctionEnd
+
+Function optExtToggleAll
+  Pop $0
+  ${NSD_GetState} $optExtAll $0
+  ${If} $0 == ${BST_CHECKED}
+    !insertmacro OPTEXT_SET_ALL ${BST_CHECKED}
+  ${Else}
+    !insertmacro OPTEXT_SET_ALL ${BST_UNCHECKED}
+  ${EndIf}
+FunctionEnd
+
+; Keep the select-all checkbox truthful when the user clicks individual items.
+; It is page-local and is not read on leave.
+Function optExtSyncAll
+  Pop $0
+  StrCpy $0 "1"
+  ${NSD_GetState} $optExtCb0 $1
+  ${If} $1 != ${BST_CHECKED}
+    StrCpy $0 ""
+  ${EndIf}
+  ${NSD_GetState} $optExtCb1 $1
+  ${If} $1 != ${BST_CHECKED}
+    StrCpy $0 ""
+  ${EndIf}
+  ${NSD_GetState} $optExtCb2 $1
+  ${If} $1 != ${BST_CHECKED}
+    StrCpy $0 ""
+  ${EndIf}
+  ${NSD_GetState} $optExtCb3 $1
+  ${If} $1 != ${BST_CHECKED}
+    StrCpy $0 ""
+  ${EndIf}
+  ${NSD_GetState} $optExtCb4 $1
+  ${If} $1 != ${BST_CHECKED}
+    StrCpy $0 ""
+  ${EndIf}
+  ${NSD_GetState} $optExtCb5 $1
+  ${If} $1 != ${BST_CHECKED}
+    StrCpy $0 ""
+  ${EndIf}
+  ${If} $0 == "1"
+    ${NSD_SetState} $optExtAll ${BST_CHECKED}
+  ${Else}
+    ${NSD_SetState} $optExtAll ${BST_UNCHECKED}
+  ${EndIf}
+FunctionEnd
 
 !macro customPageAfterChangeDir
   Page custom optExtPageCreate optExtPageLeave
@@ -73,56 +187,102 @@ Var /GLOBAL optExtFile
       Abort
     ${EndIf}
 
-    ${NSD_CreateCheckbox} 0 0% 100% 8% "${OPTEXT_0_LABEL}"
+    ; Notes sit above the list; keep/update depends on the current install.
+    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${NSD_CreateLabel} 0 0 100% 7% "${OPTEXT_NOTE_UPDATE}"
+      Pop $0
+    ${Else}
+      ${NSD_CreateLabel} 0 0 100% 7% "${OPTEXT_NOTE_KEEP}"
+      Pop $0
+    ${EndIf}
+    ${NSD_CreateLabel} 0 7% 100% 7% "${OPTEXT_NOTE_BUILTIN}"
+    Pop $0
+
+    ${NSD_CreateCheckbox} 0 16% 100% 7% "${OPTEXT_SELECT_ALL}"
+    Pop $optExtAll
+
+    ${NSD_CreateCheckbox} 0 24% 100% 8% "${OPTEXT_0_LABEL}"
     Pop $optExtCb0
     ${If} $optExtSel0 == "1"
       ${NSD_SetState} $optExtCb0 ${BST_CHECKED}
     ${EndIf}
-    ${NSD_CreateLabel} 4% 8% 96% 8% "${OPTEXT_0_NOTE}"
-    Pop $0
 
-    ${NSD_CreateCheckbox} 0 17% 100% 8% "${OPTEXT_1_LABEL}"
+    ${NSD_CreateCheckbox} 0 35% 100% 8% "${OPTEXT_1_LABEL}"
     Pop $optExtCb1
     ${If} $optExtSel1 == "1"
       ${NSD_SetState} $optExtCb1 ${BST_CHECKED}
     ${EndIf}
-    ${NSD_CreateLabel} 4% 25% 96% 8% "${OPTEXT_1_NOTE}"
-    Pop $0
 
-    ${NSD_CreateCheckbox} 0 34% 100% 8% "${OPTEXT_2_LABEL}"
+    ${NSD_CreateCheckbox} 0 46% 100% 8% "${OPTEXT_2_LABEL}"
     Pop $optExtCb2
     ${If} $optExtSel2 == "1"
       ${NSD_SetState} $optExtCb2 ${BST_CHECKED}
     ${EndIf}
-    ${NSD_CreateLabel} 4% 42% 96% 8% "${OPTEXT_2_NOTE}"
-    Pop $0
 
-    ${NSD_CreateCheckbox} 0 51% 100% 8% "${OPTEXT_3_LABEL}"
+    ${NSD_CreateCheckbox} 0 57% 100% 8% "${OPTEXT_3_LABEL}"
     Pop $optExtCb3
     ${If} $optExtSel3 == "1"
       ${NSD_SetState} $optExtCb3 ${BST_CHECKED}
     ${EndIf}
-    ${NSD_CreateLabel} 4% 59% 96% 8% "${OPTEXT_3_NOTE}"
-    Pop $0
 
     ${NSD_CreateCheckbox} 0 68% 100% 8% "${OPTEXT_4_LABEL}"
     Pop $optExtCb4
     ${If} $optExtSel4 == "1"
       ${NSD_SetState} $optExtCb4 ${BST_CHECKED}
     ${EndIf}
-    ${NSD_CreateLabel} 4% 76% 96% 8% "${OPTEXT_4_NOTE}"
-    Pop $0
 
-    ; One reserved note row; restore only choices from this wizard visit.
-    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-      ${NSD_CreateLabel} 0 84% 100% 8% "${OPTEXT_NOTE_UPDATE}"
-    Pop $0
-    ${Else}
-      ${NSD_CreateLabel} 0 84% 100% 8% "${OPTEXT_NOTE_KEEP}"
-    Pop $0
+    ${NSD_CreateCheckbox} 0 79% 100% 8% "${OPTEXT_5_LABEL}"
+    Pop $optExtCb5
+    ${If} $optExtSel5 == "1"
+      ${NSD_SetState} $optExtCb5 ${BST_CHECKED}
     ${EndIf}
-    ${NSD_CreateLabel} 0 92% 100% 8% "${OPTEXT_NOTE_BUILTIN}"
-    Pop $0
+
+    ; Native tooltip control; every item note lives only here.
+    System::Call 'comctl32::InitCommonControls()'
+    System::Call 'user32::CreateWindowExW(i 0, w "tooltips_class32", w "", i ${OPTEXT_TT_STYLE}, i 0, i 0, i 0, i 0, p $optExtDialog, p 0, p 0, p 0) p .r0'
+    StrCpy $optExtTip $r0
+    ${If} $optExtTip != ""
+      ; Keep the longer roulette note inside the page instead of one wide line.
+      System::Call 'user32::SendMessageW(p $optExtTip, i 0x0418, p 0, i 260)'
+    ${EndIf}
+    !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb0 "${OPTEXT_0_NOTE}" $optExtTip0
+    !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb1 "${OPTEXT_1_NOTE}" $optExtTip1
+    !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb2 "${OPTEXT_2_NOTE}" $optExtTip2
+    !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb3 "${OPTEXT_3_NOTE}" $optExtTip3
+    !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb4 "${OPTEXT_4_NOTE}" $optExtTip4
+    !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb5 "${OPTEXT_5_NOTE}" $optExtTip5
+
+    ; The select-all box is not persisted; restore it from this visit's items.
+    StrCpy $0 "1"
+    ${If} $optExtSel0 != "1"
+      StrCpy $0 ""
+    ${EndIf}
+    ${If} $optExtSel1 != "1"
+      StrCpy $0 ""
+    ${EndIf}
+    ${If} $optExtSel2 != "1"
+      StrCpy $0 ""
+    ${EndIf}
+    ${If} $optExtSel3 != "1"
+      StrCpy $0 ""
+    ${EndIf}
+    ${If} $optExtSel4 != "1"
+      StrCpy $0 ""
+    ${EndIf}
+    ${If} $optExtSel5 != "1"
+      StrCpy $0 ""
+    ${EndIf}
+    ${If} $0 == "1"
+      ${NSD_SetState} $optExtAll ${BST_CHECKED}
+    ${EndIf}
+
+    ${NSD_OnClick} $optExtAll optExtToggleAll
+    ${NSD_OnClick} $optExtCb0 optExtSyncAll
+    ${NSD_OnClick} $optExtCb1 optExtSyncAll
+    ${NSD_OnClick} $optExtCb2 optExtSyncAll
+    ${NSD_OnClick} $optExtCb3 optExtSyncAll
+    ${NSD_OnClick} $optExtCb4 optExtSyncAll
+    ${NSD_OnClick} $optExtCb5 optExtSyncAll
 
     ${NSD_OnBack} optExtPageLeave
     nsDialogs::Show
@@ -163,6 +323,15 @@ Var /GLOBAL optExtFile
     ${Else}
       StrCpy $optExtSel4 ""
     ${EndIf}
+
+    ${NSD_GetState} $optExtCb5 $0
+    ${If} $0 == ${BST_CHECKED}
+      StrCpy $optExtSel5 "1"
+    ${Else}
+      StrCpy $optExtSel5 ""
+    ${EndIf}
+
+    Call optExtDropTooltips
   FunctionEnd
 !macroend
 
@@ -190,6 +359,9 @@ Var /GLOBAL optExtFile
   ${If} $optExtSel4 == "1"
     File "${OPTEXT_SOURCE_DIR}\${OPTEXT_4_FILE}"
   ${EndIf}
+  ${If} $optExtSel5 == "1"
+    File "${OPTEXT_SOURCE_DIR}\${OPTEXT_5_FILE}"
+  ${EndIf}
 
   ; selection.json is rewritten on every install (also when nothing is picked),
   ; so its mtime is a new batch identity. The runtime importer treats an empty
@@ -209,6 +381,9 @@ Var /GLOBAL optExtFile
   ${EndIf}
   ${If} $optExtSel4 == "1"
     StrCpy $optExtKeys '$optExtKeys,"${OPTEXT_4_KEY}"'
+  ${EndIf}
+  ${If} $optExtSel5 == "1"
+    StrCpy $optExtKeys '$optExtKeys,"${OPTEXT_5_KEY}"'
   ${EndIf}
   ${If} $optExtKeys != ""
     StrCpy $optExtKeys $optExtKeys "" 1

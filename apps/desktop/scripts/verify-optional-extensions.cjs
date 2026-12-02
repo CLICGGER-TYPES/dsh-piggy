@@ -11,7 +11,7 @@ const GENERATED = join(BUILD_DIR, 'optional-extensions.generated.nsh')
 const CATALOG = join(OPTIONAL_DIR, 'catalog.json')
 const STRINGS = join(OPTIONAL_DIR, 'strings.json')
 /** 安装页顺序；farm-classic 是手动导入变体，不在安装器里。 */
-const KEYS = ['farm', 'mine', 'blindbox', 'gacha', 'pig-puzzle']
+const KEYS = ['farm', 'mine', 'blindbox', 'gacha', 'pig-puzzle', 'roulette']
 
 const sha256 = buffer => createHash('sha256').update(buffer).digest('hex')
 const fail = message => {
@@ -20,7 +20,7 @@ const fail = message => {
 }
 
 /**
- * 打包前校验产物：五个包、目录、页面字符串和生成的 NSIS define 必须互相对得上，包哈希必须和目录一致。
+ * 打包前校验产物：六个包、目录、页面字符串和生成的 NSIS define 必须互相对得上，包哈希必须和目录一致。
  * @param {{ dir?: string, generated?: string, include?: string }} [paths]
  */
 function verifyOptionalExtensions(paths = {}) {
@@ -64,7 +64,7 @@ function verifyOptionalExtensions(paths = {}) {
     fail(`strings.json is missing or invalid (${error instanceof Error ? error.message : String(error)})`)
   }
   if (strings.version !== 1) fail('strings.json version must be 1')
-  for (const field of ['title', 'subtitle', 'keepNote', 'builtinNote', 'updateNote']) {
+  for (const field of ['title', 'subtitle', 'keepNote', 'builtinNote', 'updateNote', 'selectAll']) {
     if (typeof strings[field] !== 'string' || strings[field] === '') fail(`strings.json is missing ${field}`)
   }
   if (!Array.isArray(strings.items) || strings.items.length !== catalog.items.length) fail('strings.json items must match catalog.json')
