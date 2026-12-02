@@ -1,0 +1,76 @@
+# dsh-piggy room-server 0.3 配置示例
+#
+# 优先级：CLI > DSH_PIGGY_* 环境变量 > 本文件 > 默认值。
+# 未知字段会拒绝启动；时间统一 UTC ISO8601。
+# 复制为 /etc/dsh-piggy/room.toml（0640 root:dsh-piggy）后按部署模式修改。
+
+[server]
+# Docker + Caddy：容器内监听 0.0.0.0；只通过 compose 网络暴露给 Caddy。
+# 裸机反代：改成 127.0.0.1，且不需要 allow_public。
+listen = "0.0.0.0"
+port = 47824
+public_url = "https://piggy.example.com"
+allow_public = true
+# 公网 http:// 必须显式 true（仅测试）；https 模式保持 false。
+insecure_http = false
+# 只信任这些反代网段的 X-Forwarded-For/Host；禁止 0.0.0.0/0。
+trusted_proxies = ["172.28.0.0/24"]
+shutdown_grace_secs = 10
+
+[room]
+# 4 位码；空 = 启动随机（公网不推荐）。
+code = "7K2M"
+persistent = true
+max_players = 32
+idle_timeout_secs = 45
+# MVP 只持久化配置/名单/审计，不持久化玩家。
+state_persist = false
+
+[tls]
+# 直接 HTTPS 时填；Caddy/Nginx 反代模式留空。
+cert = ""
+key = ""
+
+[moderation]
+data_dir = "/var/lib/dsh-piggy"
+# off | enforce；enforce 且白名单为空会拒绝启动。
+whitelist = "off"
+# 当前只支持 soft；signed 为 Phase 1.5。
+identity = "soft"
+# player | machine | any
+whitelist_match = "machine"
+revalidate_on_reload = false
+ban_message = "你已被房主封禁"
+expose_identity_hint = true
+# 明确允许“enforce + 空白名单锁死所有人”才设为 true。
+allow_empty_whitelist = false
+
+[limits]
+max_connections = 256
+max_connections_per_ip = 16
+join_per_ip_per_min = 20
+join_global_per_min = 120
+join_failures_before_backoff = 10
+requests_per_second_per_player = 30
+game_per_second_per_player = 20
+
+[admin]
+socket = "/run/dsh-piggy/admin.sock"
+audit_log = "/var/lib/dsh-piggy/audit.log"
+audit_retention_days = 30
+audit_max_bytes = 104857600
+# 只允许 0660 或 0600；组由部署脚本/systemd 设置。
+socket_mode = "0660"
+socket_group = "dsh-piggy-admin"
+
+[authority]
+# Docker：authority 与 room 共享 netns，127.0.0.1；不配置则关闭。
+url = "http://127.0.0.1:47825/v1/game"
+# Docker 挂载路径；裸机改为 /etc/dsh-piggy/authority.secret。
+secret_file = "/run/secrets/authority_secret"
+timeout_secs = 5
+
+[logging]
+format = "json"
+level = "info"
+log_client_ip = true

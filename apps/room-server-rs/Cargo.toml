@@ -20,6 +20,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 hyper = { version = "1", features = ["http1", "server"] }
+libc = "0.2"
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 rand = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
@@ -30,6 +31,7 @@ serde_json = "1"
 sha2 = "0.10"
 subtle = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.8"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
 url = "2"

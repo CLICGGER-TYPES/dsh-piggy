@@ -1,4 +1,7 @@
 //! CLI 参数与 `apps/room-server/server.mjs` 对齐，错误信息保持中文。
+//!
+//! 旧参数（0.2.0）保持可用；0.3 新增 `--config`、管理面参数与子命令。
+//! 参数只记录“用户显式给了什么”，优先级合并在 `config.rs` 完成。
 
 use clap::{ArgAction, Parser};
 use url::{Host, Url};
@@ -7,6 +10,7 @@ use crate::util::{is_safe_integer, js_number_from_str};
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 47_824;
+pub const DEFAULT_ADMIN_SOCKET: &str = "/run/dsh-piggy/admin.sock";
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -14,12 +18,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 本地 `cargo build` 不设置时只显示 crate 版本。
 const BUILD_INFO: Option<&str> = option_env!("DSH_PIGGY_ROOM_SERVER_BUILD");
 
+pub fn build_info() -> Option<&'static str> {
+    BUILD_INFO.filter(|build| !build.is_empty())
+}
+
 pub fn version_text() -> String {
-    match BUILD_INFO {
-        Some(build) if !build.is_empty() => {
-            format!("dsh-piggy-room-server {VERSION} ({build})")
-        }
-        _ => format!("dsh-piggy-room-server {VERSION}"),
+    match build_info() {
+        Some(build) => format!("dsh-piggy-room-server {VERSION} ({build})"),
+        None => format!("dsh-piggy-room-server {VERSION}"),
     }
 }
 
@@ -27,72 +33,88 @@ pub const HELP: &str = "\
 dsh-piggy 独立房间服务器
 
 用法：
-  dsh-piggy-room-server [参数]
+  dsh-piggy-room-server [参数]                      旧用法：直接启动房间
+  dsh-piggy-room-server serve [参数]                启动房间（推荐配合 --config）
+  dsh-piggy-room-server check-config [--config 文件] [--json]
+  dsh-piggy-room-server admin --socket 路径 <命令>
+  dsh-piggy-room-server health --socket 路径
 
-参数：
+配置优先级：CLI 参数 > 环境变量 (DSH_PIGGY_*) > 配置文件 > 默认值。
+不指定 --config 时保持 0.2 的旧 CLI 行为；指定后启用配置/审核/审计管理面。
+
+服务参数：
+  --config <文件>         TOML 配置，例如 /etc/dsh-piggy/room.toml
   --listen <地址>        监听地址，默认 127.0.0.1（交给反代时保持默认）
   --port <端口>          监听端口，默认 47824；0 表示随机
   --code <房间码>         固定 4 位房间码；不填则每次启动随机生成
   --public-url <URL>     对外地址，例如 https://piggy.example.com
-                         或 http://203.0.113.8:47824
   --tls-cert <文件>      直接提供 HTTPS 证书（与 --tls-key 一起）
   --tls-key <文件>       直接提供 HTTPS 私钥
   --allow-public         监听 0.0.0.0 或公网 IP 时必须显式打开
-  --trust-proxy          采信反向代理的 X-Forwarded-Host（HTTPS 反代默认开启）
+  --insecure-http        公网 http:// 时显式允许明文（测试用）
+  --trust-proxy          旧别名：信任 127.0.0.1/32 的 X-Forwarded-*
+  --trusted-proxies <CIDR,...>  信任的反代网段（逗号分隔）
   --no-persistent        最后一位玩家离开后关闭房间（默认不关）
+  --persistent           覆盖配置文件为持久房间
+  --max-players <数量>    房间人数上限（1-32）
+  --idle-timeout <秒>     玩家空闲超时
+  --whitelist <off|enforce>
+  --data-dir <目录>       名单/审计数据目录
+  --admin-socket <路径>   管理 Unix socket
+  --log-format <text|json>
+  --log-level <级别>
   --authority-url <URL>  本机权威进程的完整接口地址，例如 http://127.0.0.1:47825/v1/game
-  --authority-secret <密钥> 权威进程共享密钥（至少 16 字符）
+  --authority-secret <密钥> 旧用法：权威共享密钥（建议改用 authority.secret_file）
   -V, --version          显示版本
   -h, --help             显示帮助
 
+管理命令：
+  status | players | kick | ban | unban | banlist | whitelist | reload | health | version
+  详见 `dsh-piggy-room-server admin --help`。
+
 示例：
   # 域名 + Caddy/Nginx 反代（推荐）
-  dsh-piggy-room-server --public-url https://piggy.example.com
+  dsh-piggy-room-server serve --config /etc/dsh-piggy/room.toml
 
   # 公网 IP + HTTP 直连（只建议测试）
   dsh-piggy-room-server --public-url http://203.0.113.8:47824 \\
-    --listen 0.0.0.0 --port 47824 --allow-public
+    --listen 0.0.0.0 --port 47824 --allow-public --insecure-http
 
-  # 直接 HTTPS（不用反代）
-  dsh-piggy-room-server --public-url https://piggy.example.com:8443 \\
-    --listen 0.0.0.0 --port 8443 --tls-cert cert.pem --tls-key key.pem --allow-public
+  # 管理
+  dsh-piggy-room-server admin --config /etc/dsh-piggy/room.toml status
 ";
 
-#[derive(Debug, Clone)]
-pub struct Args {
-    pub listen: String,
-    pub port: u16,
-    pub code: String,
-    pub public_url: String,
-    pub tls_cert: String,
-    pub tls_key: String,
-    pub allow_public: bool,
-    pub trust_proxy: bool,
-    pub persistent: bool,
-    pub authority_url: String,
-    pub authority_secret: String,
-    pub help: bool,
-    pub version: bool,
+/// 用户显式给出的覆盖值；`None` 表示“没给，交给下一层”。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CliOverrides {
+    pub config: Option<String>,
+    pub listen: Option<String>,
+    pub port: Option<u16>,
+    pub code: Option<String>,
+    pub public_url: Option<String>,
+    pub tls_cert: Option<String>,
+    pub tls_key: Option<String>,
+    pub allow_public: Option<bool>,
+    pub trust_proxy: Option<bool>,
+    pub insecure_http: Option<bool>,
+    pub persistent: Option<bool>,
+    pub authority_url: Option<String>,
+    pub authority_secret: Option<String>,
+    pub trusted_proxies: Option<Vec<String>>,
+    pub whitelist: Option<String>,
+    pub data_dir: Option<String>,
+    pub admin_socket: Option<String>,
+    pub max_players: Option<usize>,
+    pub idle_timeout_secs: Option<u64>,
+    pub log_format: Option<String>,
+    pub log_level: Option<String>,
 }
 
-impl Default for Args {
-    fn default() -> Self {
-        Self {
-            listen: DEFAULT_LISTEN.to_string(),
-            port: DEFAULT_PORT,
-            code: String::new(),
-            public_url: String::new(),
-            tls_cert: String::new(),
-            tls_key: String::new(),
-            allow_public: false,
-            trust_proxy: false,
-            persistent: true,
-            authority_url: String::new(),
-            authority_secret: String::new(),
-            help: false,
-            version: false,
-        }
-    }
+#[derive(Debug, Clone, Default)]
+pub struct ServeCommand {
+    pub overrides: CliOverrides,
+    pub help: bool,
+    pub version: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -102,7 +124,9 @@ impl Default for Args {
     disable_version_flag = true,
     args_override_self = true
 )]
-struct Cli {
+struct ServeCli {
+    #[arg(long, value_name = "文件")]
+    config: Option<String>,
     #[arg(long, value_name = "地址")]
     listen: Option<String>,
     #[arg(long, value_name = "端口")]
@@ -117,10 +141,30 @@ struct Cli {
     tls_key: Option<String>,
     #[arg(long = "allow-public", action = ArgAction::SetTrue)]
     allow_public: bool,
+    #[arg(long = "insecure-http", action = ArgAction::SetTrue)]
+    insecure_http: bool,
     #[arg(long = "trust-proxy", action = ArgAction::SetTrue)]
     trust_proxy: bool,
+    #[arg(long = "trusted-proxies", value_name = "CIDR", value_delimiter = ',')]
+    trusted_proxies: Option<Vec<String>>,
+    #[arg(long = "persistent", action = ArgAction::SetTrue, conflicts_with = "no_persistent")]
+    persistent: bool,
     #[arg(long = "no-persistent", action = ArgAction::SetTrue)]
     no_persistent: bool,
+    #[arg(long = "max-players", value_name = "数量")]
+    max_players: Option<String>,
+    #[arg(long = "idle-timeout", value_name = "秒")]
+    idle_timeout: Option<String>,
+    #[arg(long, value_name = "off|enforce")]
+    whitelist: Option<String>,
+    #[arg(long = "data-dir", value_name = "目录")]
+    data_dir: Option<String>,
+    #[arg(long = "admin-socket", value_name = "路径")]
+    admin_socket: Option<String>,
+    #[arg(long = "log-format", value_name = "text|json")]
+    log_format: Option<String>,
+    #[arg(long = "log-level", value_name = "级别")]
+    log_level: Option<String>,
     #[arg(long = "authority-url", value_name = "URL")]
     authority_url: Option<String>,
     #[arg(long = "authority-secret", value_name = "密钥")]
@@ -131,42 +175,64 @@ struct Cli {
     help: bool,
 }
 
-pub fn parse_args(argv: &[String]) -> Result<Args, String> {
-    let cli = Cli::try_parse_from(
+impl TryFrom<ServeCli> for ServeCommand {
+    type Error = String;
+
+    fn try_from(cli: ServeCli) -> Result<Self, Self::Error> {
+        let port = cli.port.as_deref().map(parse_port).transpose()?;
+        let max_players = cli
+            .max_players
+            .as_deref()
+            .map(parse_count::<usize>)
+            .transpose()?;
+        let idle_timeout_secs = cli
+            .idle_timeout
+            .as_deref()
+            .map(parse_count::<u64>)
+            .transpose()?;
+        let persistent = if cli.persistent {
+            Some(true)
+        } else if cli.no_persistent {
+            Some(false)
+        } else {
+            None
+        };
+        Ok(Self {
+            overrides: CliOverrides {
+                config: cli.config,
+                listen: cli.listen,
+                port,
+                code: cli.code,
+                public_url: cli.public_url,
+                tls_cert: cli.tls_cert,
+                tls_key: cli.tls_key,
+                allow_public: cli.allow_public.then_some(true),
+                trust_proxy: cli.trust_proxy.then_some(true),
+                insecure_http: cli.insecure_http.then_some(true),
+                persistent,
+                authority_url: cli.authority_url,
+                authority_secret: cli.authority_secret,
+                trusted_proxies: cli.trusted_proxies,
+                whitelist: cli.whitelist,
+                data_dir: cli.data_dir,
+                admin_socket: cli.admin_socket,
+                max_players,
+                idle_timeout_secs,
+                log_format: cli.log_format,
+                log_level: cli.log_level,
+            },
+            help: cli.help,
+            version: cli.version,
+        })
+    }
+}
+
+pub fn parse_serve_args(argv: &[String]) -> Result<ServeCommand, String> {
+    let cli = ServeCli::try_parse_from(
         std::iter::once("dsh-piggy-room-server".to_string()).chain(argv.iter().cloned()),
     )
     .map_err(|error| error.to_string())?;
-    let mut args = Args::default();
-    if let Some(value) = cli.listen {
-        args.listen = value;
-    }
-    if let Some(value) = cli.port {
-        args.port = parse_port(&value)?;
-    }
-    if let Some(value) = cli.code {
-        args.code = value;
-    }
-    if let Some(value) = cli.public_url {
-        args.public_url = value;
-    }
-    if let Some(value) = cli.tls_cert {
-        args.tls_cert = value;
-    }
-    if let Some(value) = cli.tls_key {
-        args.tls_key = value;
-    }
-    args.allow_public = cli.allow_public;
-    args.trust_proxy = cli.trust_proxy;
-    args.persistent = !cli.no_persistent;
-    if let Some(value) = cli.authority_url {
-        args.authority_url = value;
-    }
-    if let Some(value) = cli.authority_secret {
-        args.authority_secret = value;
-    }
-    args.help = cli.help;
-    args.version = cli.version;
-    Ok(args)
+    ServeCommand::try_from(cli)
 }
 
 fn parse_port(value: &str) -> Result<u16, String> {
@@ -175,6 +241,17 @@ fn parse_port(value: &str) -> Result<u16, String> {
         return Err("--port 必须在 0–65535".to_string());
     }
     Ok(number as u16)
+}
+
+fn parse_count<T>(value: &str) -> Result<T, String>
+where
+    T: TryFrom<u64>,
+{
+    let number = js_number_from_str(value);
+    if !is_safe_integer(number) || number < 0.0 {
+        return Err("数量必须是非负整数".to_string());
+    }
+    T::try_from(number as u64).map_err(|_| "数量超出范围".to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -230,32 +307,6 @@ pub fn parse_public_url(raw: &str) -> Result<Option<PublicUrl>, String> {
     }))
 }
 
-pub fn validate(args: &Args, public_url: Option<&PublicUrl>) -> Result<(), String> {
-    if args.listen.is_empty() {
-        return Err("--listen 不能为空".to_string());
-    }
-    if (args.tls_cert.is_empty()) != (args.tls_key.is_empty()) {
-        return Err("--tls-cert 和 --tls-key 必须一起提供".to_string());
-    }
-    if args.listen == "0.0.0.0" && public_url.is_none() {
-        return Err("监听 0.0.0.0 时需要 --public-url，告诉客户端该连哪个地址".to_string());
-    }
-    if args.listen == "0.0.0.0" && !args.allow_public {
-        return Err("监听 0.0.0.0 是公网暴露，必须显式加 --allow-public".to_string());
-    }
-    if public_url.is_some_and(|url| url.protocol == "https")
-        && args.tls_cert.is_empty()
-        && args.listen != "127.0.0.1"
-        && args.listen != "localhost"
-    {
-        return Err("HTTPS 公网地址没有 TLS 证书时，只能监听 127.0.0.1 交给反向代理".to_string());
-    }
-    if public_url.is_some_and(|url| url.protocol == "http") && !args.tls_cert.is_empty() {
-        return Err("HTTP 公网地址不能同时配 TLS 证书".to_string());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,26 +317,33 @@ mod tests {
 
     #[test]
     fn parse_defaults() {
-        let parsed = parse_args(&[]).expect("defaults");
-        assert_eq!(parsed.listen, "127.0.0.1");
-        assert_eq!(parsed.port, 47_824);
-        assert!(parsed.persistent);
-        assert!(!parsed.allow_public);
+        let parsed = parse_serve_args(&[]).expect("defaults");
+        assert_eq!(parsed.overrides, CliOverrides::default());
         assert!(!parsed.help);
         assert!(!parsed.version);
     }
 
     #[test]
     fn version_flag_and_text() {
-        assert!(parse_args(&args(&["--version"])).expect("version").version);
-        assert!(parse_args(&args(&["-V"])).expect("version short").version);
+        assert!(
+            parse_serve_args(&args(&["--version"]))
+                .expect("version")
+                .version
+        );
+        assert!(
+            parse_serve_args(&args(&["-V"]))
+                .expect("version short")
+                .version
+        );
         assert!(version_text().contains(env!("CARGO_PKG_VERSION")));
         assert!(version_text().starts_with("dsh-piggy-room-server "));
     }
 
     #[test]
     fn parse_flags_and_values() {
-        let parsed = parse_args(&args(&[
+        let parsed = parse_serve_args(&args(&[
+            "--config",
+            "/etc/dsh-piggy/room.toml",
             "--listen",
             "0.0.0.0",
             "--port",
@@ -295,25 +353,51 @@ mod tests {
             "--public-url",
             "https://piggy.example.com",
             "--allow-public",
+            "--insecure-http",
             "--trust-proxy",
+            "--trusted-proxies",
+            "127.0.0.1/32,10.0.0.0/8",
             "--no-persistent",
+            "--max-players",
+            "16",
+            "--idle-timeout",
+            "60",
+            "--whitelist",
+            "enforce",
+            "--admin-socket",
+            "/run/dsh-piggy/test.sock",
         ]))
         .expect("parsed");
-        assert_eq!(parsed.listen, "0.0.0.0");
-        assert_eq!(parsed.port, 1_000);
-        assert_eq!(parsed.code, "7k2m");
-        assert!(parsed.allow_public);
-        assert!(parsed.trust_proxy);
-        assert!(!parsed.persistent);
+        let overrides = parsed.overrides;
+        assert_eq!(
+            overrides.config.as_deref(),
+            Some("/etc/dsh-piggy/room.toml")
+        );
+        assert_eq!(overrides.listen.as_deref(), Some("0.0.0.0"));
+        assert_eq!(overrides.port, Some(1_000));
+        assert_eq!(overrides.code.as_deref(), Some("7k2m"));
+        assert_eq!(overrides.allow_public, Some(true));
+        assert_eq!(overrides.insecure_http, Some(true));
+        assert_eq!(overrides.trust_proxy, Some(true));
+        assert_eq!(
+            overrides.trusted_proxies,
+            Some(vec!["127.0.0.1/32".to_string(), "10.0.0.0/8".to_string()])
+        );
+        assert_eq!(overrides.persistent, Some(false));
+        assert_eq!(overrides.max_players, Some(16));
+        assert_eq!(overrides.idle_timeout_secs, Some(60));
+        assert_eq!(overrides.whitelist.as_deref(), Some("enforce"));
     }
 
     #[test]
     fn parse_rejects_bad_input() {
-        assert!(parse_args(&args(&["--unknown"])).is_err());
-        assert!(parse_args(&args(&["--port"])).is_err());
-        assert!(parse_args(&args(&["--port", "65536"])).is_err());
-        assert!(parse_args(&args(&["--port", "-1"])).is_err());
-        assert_eq!(parse_args(&args(&["--help"])).unwrap().help, true);
+        assert!(parse_serve_args(&args(&["--unknown"])).is_err());
+        assert!(parse_serve_args(&args(&["--port"])).is_err());
+        assert!(parse_serve_args(&args(&["--port", "65536"])).is_err());
+        assert!(parse_serve_args(&args(&["--port", "-1"])).is_err());
+        assert!(parse_serve_args(&args(&["--max-players", "x"])).is_err());
+        assert!(parse_serve_args(&args(&["--persistent", "--no-persistent"])).is_err());
+        assert_eq!(parse_serve_args(&args(&["--help"])).unwrap().help, true);
     }
 
     #[test]
@@ -338,38 +422,5 @@ mod tests {
         assert!(parse_public_url("https://user:pass@piggy.example.com").is_err());
         assert!(parse_public_url("https://piggy.example.com/?a=1").is_err());
         assert!(parse_public_url("https://piggy.example.com/#x").is_err());
-    }
-
-    #[test]
-    fn validation_matches_node_rules() {
-        let mut parsed = Args::default();
-        parsed.listen = "0.0.0.0".to_string();
-        let error = validate(&parsed, None).unwrap_err();
-        assert!(error.contains("--public-url"));
-
-        let public = parse_public_url("http://203.0.113.8:47824")
-            .unwrap()
-            .unwrap();
-        let error = validate(&parsed, Some(&public)).unwrap_err();
-        assert!(error.contains("--allow-public"));
-
-        parsed.allow_public = true;
-        assert!(validate(&parsed, Some(&public)).is_ok());
-
-        let https = parse_public_url("https://piggy.example.com")
-            .unwrap()
-            .unwrap();
-        let error = validate(&parsed, Some(&https)).unwrap_err();
-        assert!(error.contains("反向代理"));
-        parsed.listen = "127.0.0.1".to_string();
-        assert!(validate(&parsed, Some(&https)).is_ok());
-
-        parsed.tls_cert = "cert.pem".to_string();
-        parsed.tls_key = "key.pem".to_string();
-        let error = validate(&parsed, Some(&public)).unwrap_err();
-        assert!(error.contains("HTTP 公网地址"));
-        parsed.tls_key.clear();
-        let error = validate(&parsed, None).unwrap_err();
-        assert!(error.contains("一起提供"));
     }
 }
