@@ -9,6 +9,7 @@ public class PiggyNative {
  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window,int id);
  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window,out Rect rect);
  public struct Rect { public int Left,Top,Right,Bottom; }
 }
@@ -99,6 +100,12 @@ function Find-InstallerWindow($Process) {
     continue
    }
    Write-Host ('Installer window: pid=' + $item.Current.ProcessId + ' class=' + $item.Current.ClassName + ' name=' + $item.Current.Name)
+   [void][PiggyNative]::SetForegroundWindow([IntPtr]$item.Current.NativeWindowHandle)
+   Start-Sleep -Milliseconds 400
+   try { Screenshot 'installer-found' $item } catch {}
+   try {
+    $item.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { @{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;id=$_.Current.AutomationId;enabled=$_.Current.IsEnabled;rect=$_.Current.BoundingRectangle.ToString()} } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'installer-controls.json') -Encoding UTF8
+   } catch {}
    $script:LastRoot=$item
    return $item
   }
