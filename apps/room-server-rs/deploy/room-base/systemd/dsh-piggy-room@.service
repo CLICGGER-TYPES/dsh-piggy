@@ -1,0 +1,51 @@
+[Unit]
+Description=dsh-piggy room server (%i)
+Documentation=https://github.com/CLICGGER-TYPES/dsh-piggy/blob/main/apps/room-server-rs/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/dsh-piggy/rooms/%i.toml
+
+[Service]
+Type=simple
+User=dsh-piggy
+Group=dsh-piggy
+SupplementaryGroups=dsh-piggy-admin
+EnvironmentFile=-/etc/dsh-piggy/rooms/%i.env
+ExecStart=/usr/local/bin/dsh-piggy-room-server serve --config /etc/dsh-piggy/rooms/%i.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+UMask=0077
+
+RuntimeDirectory=dsh-piggy/%i
+RuntimeDirectoryMode=0755
+StateDirectory=dsh-piggy/%i
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/dsh-piggy/%i
+ReadOnlyPaths=/etc/dsh-piggy/rooms
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=8192
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

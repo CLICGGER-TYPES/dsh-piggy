@@ -1,0 +1,96 @@
+# dsh-piggy room-base: base composition.
+#
+# This file defines the room server and the optional authority sidecar. It
+# publishes no room port. Layer one of the following on top:
+#   compose.ip.yaml     public HTTP by IP (temporary/testing only)
+#   compose.https.yaml  Caddy + automatic HTTPS (recommended)
+#
+# authority shares the room network namespace, so it sees the room at
+# 127.0.0.1:47825 and is never published separately.
+
+name: dsh-piggy
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  room:
+    image: ghcr.io/clicgger-types/dsh-piggy-room-server:${ROOM_SERVER_VERSION:-0.3.0}
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    # Docker does not always preserve image supplementary groups when `user`
+    # is set explicitly; add the admin GID so the 0660 socket can be created.
+    group_add:
+      - "10002"
+    environment:
+      DSH_PIGGY_CONFIG: /etc/dsh-piggy/room.toml
+    volumes:
+      - ./config/room.toml:/etc/dsh-piggy/room.toml:ro
+      - room-data:/var/lib/dsh-piggy
+      - room-run:/run/dsh-piggy
+      # Present even with --no-authority so the compose file shape is stable.
+      # install.sh always creates this file 0600/UID 10001.
+      - ./secrets/authority.secret:/run/secrets/authority_secret:ro
+    expose:
+      - "47824"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dsh-piggy-room-server", "health", "--socket", "/run/dsh-piggy/admin.sock"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    logging: *default-logging
+    networks:
+      - roomnet
+
+  authority:
+    image: ghcr.io/clicgger-types/dsh-piggy-room-authority:${ROOM_SERVER_VERSION:-0.3.0}
+    profiles: ["authority"]
+    restart: unless-stopped
+    # Key isolation property: authority lives in room's network namespace.
+    # room reaches it at 127.0.0.1:47825; the host and internet cannot.
+    network_mode: "service:room"
+    depends_on:
+      room:
+        condition: service_started
+    user: "10001:10001"
+    environment:
+      ROOM_AUTHORITY_SECRET_FILE: /run/secrets/authority_secret
+    volumes:
+      - ./secrets/authority.secret:/run/secrets/authority_secret:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "const net=require('node:net');const s=net.connect(47825,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),2000)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    logging: *default-logging
+
+networks:
+  roomnet:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  room-data:
+  room-run:

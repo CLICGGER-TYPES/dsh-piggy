@@ -1,0 +1,87 @@
+# dsh-piggy room-server configuration (target schema for 0.3.0).
+#
+# This file is aligned with 2026-12-02 design docs (TARGET-ARCH §6). The core
+# branch owns the final parser; if a field name differs, the deploy README
+# records the difference. Unknown fields should fail closed by design.
+#
+# Copy to config/room.toml (Docker) or /etc/dsh-piggy/room.toml (binary) and
+# edit. install.sh generates an equivalent file for the selected mode.
+
+[server]
+# Docker + Caddy: 127.0.0.1 inside room's network namespace.
+# Docker + public IP: 0.0.0.0 (container network, published only by compose.ip).
+# Bare metal + proxy: 127.0.0.1. Bare metal + public IP: 0.0.0.0.
+listen = "127.0.0.1"
+port = 47824
+# Domain mode: https://piggy.example.com
+# IP mode:     http://203.0.113.8:47824
+public_url = "https://piggy.example.com"
+# Public URL + non-loopback listen must be explicit.
+allow_public = false
+# Public HTTP requires this to be true; HTTPS/proxy mode keeps it false.
+insecure_http = false
+# Only trust forwarded headers from these peers.
+# Docker+Caddy: the Caddy process shares this namespace, so 127.0.0.1/32.
+# Bare-metal Caddy/Nginx: 127.0.0.1/32.
+# Never use 0.0.0.0/0.
+trusted_proxies = ["127.0.0.1/32"]
+shutdown_grace_secs = 10
+
+[room]
+# 4 characters from 23456789ABCDEFGHJKLMNPQRSTUVWXYZ. Keep it stable across
+# restarts so the invite string does not change.
+code = "7K2M"
+persistent = true
+max_players = 32
+idle_timeout_secs = 45
+# Persist config/moderation only; players/tokens/live state are in memory.
+state_persist = false
+
+[tls]
+# Direct HTTPS only. Leave empty when Caddy/Nginx terminates TLS.
+cert = ""
+key = ""
+
+[moderation]
+data_dir = "/var/lib/dsh-piggy"
+# off | enforce (enforce with an empty list rejects everyone).
+whitelist = "off"
+# soft | signed (signed is Phase 1.5; soft identity is forgeable).
+identity = "soft"
+# player | machine | any
+whitelist_match = "machine"
+revalidate_on_reload = false
+ban_message = "你已被房主封禁"
+expose_identity_hint = true
+
+[limits]
+max_connections = 256
+max_connections_per_ip = 16
+join_per_ip_per_min = 20
+join_global_per_min = 120
+join_failures_before_backoff = 10
+requests_per_second_per_player = 30
+game_per_second_per_player = 20
+
+[admin]
+socket = "/run/dsh-piggy/admin.sock"
+audit_log = "/var/lib/dsh-piggy/audit.log"
+audit_retention_days = 30
+audit_max_bytes = 104857600
+socket_mode = "0660"
+socket_group = "dsh-piggy-admin"
+
+[authority]
+# Must remain a loopback URL. In Compose the authority shares the room netns;
+# on bare metal it listens on 127.0.0.1:47825 directly.
+# With --no-authority, leave both strings empty.
+url = "http://127.0.0.1:47825/v1/game"
+# Docker: mounted secret. Bare metal: /etc/dsh-piggy/authority.secret.
+secret_file = "/run/secrets/authority_secret"
+timeout_secs = 5
+
+[logging]
+# json is container-friendly; text is friendlier on a bare-metal host.
+format = "json"
+level = "info"
+log_client_ip = true

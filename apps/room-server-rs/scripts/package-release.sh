@@ -96,6 +96,22 @@ install -m 0644 "$repo_root/LICENSE" "$pkg_dir/LICENSE"
 for file in dsh-piggy-room.service Caddyfile nginx.conf; do
   install -m 0644 "$app_dir/deploy/$file" "$pkg_dir/deploy/$file"
 done
+if [[ -d "$app_dir/deploy/room-base" ]]; then
+  test -s "$app_dir/deploy/room-base/install.sh"
+  cp -a "$app_dir/deploy/room-base" "$pkg_dir/deploy/room-base"
+  # --binary defaults to authority enabled. Ship the tiny Node sidecar source
+  # so a release bundle can install it without a repository checkout.
+  test -s "$repo_root/apps/room-authority/authority.mjs"
+  test -s "$repo_root/apps/room-authority/authority-core.mjs"
+  test -s "$repo_root/src/extensions/roulette/online.js"
+  install -d -m 0755 "$pkg_dir/apps/room-authority" "$pkg_dir/src/extensions/roulette"
+  install -m 0644 "$repo_root/apps/room-authority/authority.mjs" "$pkg_dir/apps/room-authority/authority.mjs"
+  install -m 0644 "$repo_root/apps/room-authority/authority-core.mjs" "$pkg_dir/apps/room-authority/authority-core.mjs"
+  install -m 0644 "$repo_root/src/extensions/roulette/online.js" "$pkg_dir/src/extensions/roulette/online.js"
+fi
+if [[ -s "$app_dir/deploy/README.md" ]]; then
+  install -m 0644 "$app_dir/deploy/README.md" "$pkg_dir/deploy/README.md"
+fi
 
 rm -f "$out_dir/$asset"
 tar --owner=0 --group=0 --numeric-owner -czf "$out_dir/$asset" -C "$stage" "$pkg_name"

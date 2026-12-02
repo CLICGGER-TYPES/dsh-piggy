@@ -1,0 +1,26 @@
+[Unit]
+Description=dsh-piggy backup (config, moderation, audit)
+Documentation=file:/opt/dsh-piggy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+# install.sh detects Docker vs binary from /opt/dsh-piggy/.install-mode.
+ExecStart=/opt/dsh-piggy/install.sh --backup --yes
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/backups/dsh-piggy
+ReadOnlyPaths=/etc/dsh-piggy /var/lib/dsh-piggy /opt/dsh-piggy
+NoNewPrivileges=true
+
+StandardOutput=journal
+StandardError=journal

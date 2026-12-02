@@ -1,0 +1,20 @@
+# Optional local-build overlay (repository checkout only).
+#
+# Used while developing the images; production installs pull pinned images.
+# From the repository root:
+#   docker compose \
+#     -f apps/room-server-rs/deploy/room-base/compose.yaml \
+#     -f apps/room-server-rs/deploy/room-base/compose.build.yaml \
+#     build
+#
+# Relative context is resolved from this file's directory (room-base).
+services:
+  room:
+    build:
+      context: ../../../..
+      dockerfile: apps/room-server-rs/deploy/room-base/Dockerfile.room
+
+  authority:
+    build:
+      context: ../../../..
+      dockerfile: apps/room-server-rs/deploy/room-base/Dockerfile.authority

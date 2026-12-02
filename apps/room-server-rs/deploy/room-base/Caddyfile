@@ -1,0 +1,32 @@
+# dsh-piggy Caddyfile.
+#
+# Compose: DSH_PIGGY_DOMAIN comes from .env, and Caddy shares the room
+# container's network namespace, so 127.0.0.1:47824 is the room.
+# Bare metal: replace the default below with your domain; keep the upstream at
+# 127.0.0.1:47824 when the room listens on loopback.
+#
+# If Caddy itself is behind Cloudflare/another proxy, configure Caddy's global
+# `trusted_proxies` and ensure X-Forwarded-For is preserved. Do not make the
+# room trust a broad CIDR.
+
+{$DSH_PIGGY_DOMAIN:piggy.example.com} {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:47824 {
+		header_up Host {host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
