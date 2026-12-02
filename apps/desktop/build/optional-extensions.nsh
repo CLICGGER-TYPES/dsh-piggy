@@ -237,6 +237,8 @@ FunctionEnd
       ${NSD_SetState} $optExtCb5 ${BST_CHECKED}
     ${EndIf}
 
+    ; DIAGNOSTIC: tooltips disabled to isolate the page-create crash.
+    !if 0
     ; Native tooltip control; every item note lives only here.
     System::Call 'comctl32::InitCommonControls()'
     System::Call 'user32::CreateWindowExW(i 0, w "tooltips_class32", w "", i ${OPTEXT_TT_STYLE}, i 0, i 0, i 0, i 0, p $optExtDialog, p 0, p 0, p 0) p .r0'
@@ -251,6 +253,8 @@ FunctionEnd
     !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb3 "${OPTEXT_3_NOTE}" $optExtTip3
     !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb4 "${OPTEXT_4_NOTE}" $optExtTip4
     !insertmacro OPTEXT_ADD_TOOLTIP $optExtCb5 "${OPTEXT_5_NOTE}" $optExtTip5
+
+    !endif
 
     ; The select-all box is not persisted; restore it from this visit's items.
     StrCpy $0 "1"
