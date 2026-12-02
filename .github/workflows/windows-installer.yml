@@ -20,7 +20,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   installer:
-    runs-on: windows-latest
+    # Server 2025 (windows-latest since 2026) closes the unsigned NSIS window
+    # before UI Automation can drive it; Server 2022 matches the supported
+    # Windows 10/11 installer environment and is the stable QA target.
+    runs-on: windows-2022
     timeout-minutes: 30
     env:
       TZ: Asia/Shanghai
