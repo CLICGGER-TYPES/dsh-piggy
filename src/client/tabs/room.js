@@ -6,7 +6,11 @@
  */
 import { artSource } from '../art-path.js'
 import { button, el } from '../dom.js'
+import {
+  loadRoomIdentity, readRecentServers, recentServerLabel, rememberRecentServer,
+} from '../identity-client.js'
 import { roomBridge } from '../room-bridge.js'
+import { roomClosedText, roomErrorText } from '../room-error.js'
 
 /** @type {any} */
 let cached = null
@@ -17,6 +21,8 @@ let generation = 0
 let activeUi = null
 let joinMode = false
 let focusJoin = false
+let joinAddress = ''
+let joinCode = ''
 let publicMode = false
 let publicUrl = ''
 let focusPublic = false
@@ -50,9 +56,7 @@ function subscribe(bridge) {
       generation += 1
       cached = { ok: true, inRoom: false }
       fetchedAt = Date.now()
-      notice = detail?.reason === 'host-left' || detail?.reason === 'room-closed'
-        ? '房主关闭了房间'
-        : detail?.reason === 'connection-lost' ? '和房间断开了' : ''
+      notice = closeNotice(detail)
       activeUi?.renderContent?.()
     })
   }
@@ -147,6 +151,74 @@ function errorLine(ui, text) {
   ui.content.appendChild(row)
 }
 
+/** 主进程已经给中文就直接用；旧外壳/旧主进程只给 code 或英文内部信息时再映射。 */
+function failureText(result, fallback) {
+  const code = typeof result?.code === 'string' ? result.code : ''
+  if (code !== '') return roomErrorText(code, fallback)
+  const reason = typeof result?.reason === 'string' ? result.reason : ''
+  if (reason === '') return fallback
+  if (/[\u4e00-\u9fff]/u.test(reason)) return reason
+  return roomErrorText(reason, fallback)
+}
+
+function closeNotice(detail) {
+  const code = typeof detail?.code === 'string' && detail.code !== '' ? detail.code : detail?.reason
+  return roomClosedText(code)
+}
+
+function copyText(bridge, text, ui) {
+  const fallback = function () {
+    try {
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null
+      if (clipboard !== null && typeof clipboard.writeText === 'function') return Promise.resolve(clipboard.writeText(text)).then(() => true)
+    } catch { /* 没有权限 */ }
+    return Promise.resolve(false)
+  }
+  const write = typeof bridge.copyText === 'function' ? Promise.resolve(bridge.copyText(text)).then(result => result?.ok === true) : fallback()
+  Promise.resolve(write).then(function (ok) {
+    notice = ok ? '机器码已复制' : '复制失败'
+    ui.renderContent()
+  }).catch(function () {
+    notice = '复制失败'
+    ui.renderContent()
+  })
+}
+
+function identityLine(ui, bridge) {
+  const identity = loadRoomIdentity()
+  const card = el('div', 'dp-room-identity')
+  const row = el('div', 'dp-room-identity-row')
+  row.appendChild(el('span', 'dp-room-identity-label', '本机机器码'))
+  row.appendChild(el('code', 'dp-room-machine-code', identity.machineCode))
+  const copy = button('dp-mini dp-mini-plain dp-room-identity-copy', { 'data-room-machine-copy': 'true' }, function () {
+    copyText(bridge, identity.machineCode, ui)
+  })
+  copy.textContent = '复制'
+  row.appendChild(copy)
+  card.appendChild(row)
+  card.appendChild(el('p', 'dp-room-identity-hint', '只用于软白名单/软封禁，客户端可以重装或伪造，不是安全凭证。'))
+  ui.content.appendChild(card)
+  return identity
+}
+
+function recentServerChips(ui) {
+  const recents = readRecentServers()
+  if (recents.length === 0) return
+  const wrap = el('div', 'dp-room-recents')
+  wrap.appendChild(el('span', 'dp-room-recents-label', '最近服务器'))
+  recents.forEach(function (entry) {
+    const label = recentServerLabel(entry)
+    const chip = button('dp-room-recent', { 'data-room-recent': label }, function () {
+      joinAddress = (entry.protocol === 'https' ? 'https://' : 'http://') + entry.address + ':' + entry.port
+      notice = ''
+      ui.renderContent()
+    })
+    chip.textContent = label
+    wrap.appendChild(chip)
+  })
+  ui.content.appendChild(wrap)
+}
+
 function renderLobby(ui, bridge) {
   const hero = el('div', 'dp-room-hero')
   const banner = /** @type {HTMLImageElement} */ (el('img', 'dp-room-hero-art'))
@@ -174,7 +246,10 @@ function renderLobby(ui, bridge) {
     if (publicMode && publicUrl.trim() === '') { notice = '先填公网地址，或收起公网服务器'; ui.renderContent(); return }
     busy = true
     notice = ''
-    Promise.resolve(bridge.host(profileOf(ui), { publicUrl: publicMode ? publicUrl.trim() : '' })).then(function (result) {
+    Promise.resolve(bridge.host(profileOf(ui), {
+      publicUrl: publicMode ? publicUrl.trim() : '',
+      identity: loadRoomIdentity(),
+    })).then(function (result) {
       busy = false
       if (result?.ok === true) {
         generation += 1
@@ -182,12 +257,12 @@ function renderLobby(ui, bridge) {
         fetchedAt = Date.now()
         // 创建后先留在面板：让房主先复制房间码/邀请串，准备好再手动进房间。
       } else {
-        notice = typeof result?.reason === 'string' ? result.reason : '创建房间失败'
+        notice = failureText(result, '创建房间失败')
       }
       ui.renderContent()
     }).catch(function () {
       busy = false
-      notice = '创建房间失败'
+      notice = '创建房间失败，检查网络和端口后再试'
       ui.renderContent()
     })
   })
@@ -239,48 +314,86 @@ function renderLobby(ui, bridge) {
   }
 
   if (joinMode) {
-    const form = el('div', 'dp-room-form')
-    const input = /** @type {HTMLInputElement} */ (el('input', 'dp-room-input'))
-    input.type = 'text'
-    input.maxLength = 512
-    input.placeholder = '房间码，或 https://域名/#PIG-7K2M'
-    input.autocomplete = 'off'
-    input.spellcheck = false
-    input.setAttribute('data-room-input', 'true')
-    form.appendChild(input)
+    const form = el('div', 'dp-room-join-form')
+    const addressField = el('label', 'dp-room-field')
+    addressField.appendChild(el('span', 'dp-room-field-label', '服务器地址'))
+    const addressInput = /** @type {HTMLInputElement} */ (el('input', 'dp-room-input'))
+    addressInput.type = 'text'
+    addressInput.maxLength = 512
+    addressInput.value = joinAddress
+    addressInput.placeholder = '192.168.1.20:47824 或 https://piggy.example.com'
+    addressInput.autocomplete = 'off'
+    addressInput.spellcheck = false
+    addressInput.setAttribute('data-room-server-input', 'true')
+    addressInput.setAttribute('data-room-input', 'true')
+    addressInput.setAttribute('aria-label', '服务器地址')
+    addressInput.addEventListener('input', function () { joinAddress = addressInput.value })
+    addressInput.addEventListener('blur', function () { joinAddress = addressInput.value })
+    addressField.appendChild(addressInput)
+    form.appendChild(addressField)
+
+    const codeField = el('label', 'dp-room-field')
+    codeField.appendChild(el('span', 'dp-room-field-label', '房间码'))
+    const codeInput = /** @type {HTMLInputElement} */ (el('input', 'dp-room-input dp-room-code-input'))
+    codeInput.type = 'text'
+    codeInput.maxLength = 512
+    codeInput.value = joinCode
+    codeInput.placeholder = 'PIG-7K2M'
+    codeInput.autocomplete = 'off'
+    codeInput.spellcheck = false
+    codeInput.setAttribute('data-room-code-input', 'true')
+    codeInput.setAttribute('data-room-input', 'true')
+    codeInput.setAttribute('aria-label', '房间码')
+    codeInput.addEventListener('input', function () { joinCode = codeInput.value })
+    codeInput.addEventListener('blur', function () { joinCode = codeInput.value })
+    codeField.appendChild(codeInput)
+    form.appendChild(codeField)
+
     const submit = button('dp-mini dp-room-join', { 'data-room-join': 'true' }, function () {
       if (busy) return
-      const text = input.value.trim()
-      if (text === '') { notice = '先输入房间码'; ui.renderContent(); return }
+      joinAddress = addressInput.value
+      joinCode = codeInput.value
+      const address = joinAddress.trim()
+      const code = joinCode.trim()
+      if (address === '' && code === '') {
+        notice = '先填服务器地址和房间码；只填房间码会走局域网发现'
+        ui.renderContent()
+        return
+      }
       busy = true
       notice = ''
-      Promise.resolve(bridge.join(text, profileOf(ui))).then(function (result) {
+      Promise.resolve(bridge.join({ address, code }, profileOf(ui), { identity: loadRoomIdentity() })).then(function (result) {
         busy = false
         if (result?.ok === true) {
           generation += 1
           cached = result
           fetchedAt = Date.now()
           joinMode = false
+          if (result.endpoint !== null && typeof result.endpoint === 'object') {
+            rememberRecentServer(result.endpoint)
+          }
         } else {
-          notice = typeof result?.reason === 'string' ? result.reason : '加入房间失败'
+          notice = failureText(result, '加入房间失败')
         }
         ui.renderContent()
       }).catch(function () {
         busy = false
-        notice = '加入房间失败'
+        notice = '加入房间失败，检查地址、房间码和网络后再试'
         ui.renderContent()
       })
     })
     submit.textContent = busy ? '加入中…' : '加入'
     form.appendChild(submit)
     ui.content.appendChild(form)
-    ui.content.appendChild(el('p', 'dp-room-note', '也可以粘贴完整邀请串：piggy://…、piggys://… 或 https://…/#房间码'))
+    recentServerChips(ui)
+    ui.content.appendChild(el('p', 'dp-room-note', '只填房间码会走局域网发现；也可以把完整邀请串粘贴到任一输入框：piggy://…、piggys://… 或 https://…/#房间码'))
     if (focusJoin) {
       focusJoin = false
-      setTimeout(function () { try { input.focus() } catch { /* 面板可能已经关了 */ } }, 0)
+      setTimeout(function () { try { addressInput.focus() } catch { /* 面板可能已经关了 */ } }, 0)
     }
   }
 
+  identityLine(ui, bridge)
   statusLine(ui)
   errorLine(ui, notice)
 }

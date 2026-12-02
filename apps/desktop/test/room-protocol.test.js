@@ -125,3 +125,54 @@ test('公开玩家视图不包含 token 或 clientId', () => {
   assert.equal('token' in view, false)
   assert.equal('clientId' in view, false)
 })
+
+test('加入页两字段：地址 + 房间码；完整邀请串仍可粘贴', async () => {
+  const { formatInvite, formatServerAddress, normalizeIdentity, parseJoinFields, parseServerAddress } = await import('../lib/room-protocol.js')
+  assert.deepEqual(parseJoinFields('192.168.1.20:47824', 'PIG-7K2M'),
+    { ok: true, code: '7K2M', address: '192.168.1.20', port: 47824, protocol: 'http' })
+  assert.deepEqual(parseJoinFields('https://piggy.example.com', '7k2m'),
+    { ok: true, code: '7K2M', address: 'piggy.example.com', port: 443, protocol: 'https' })
+  assert.deepEqual(parseJoinFields('piggy.example.com:443', '7K2M'),
+    { ok: true, code: '7K2M', address: 'piggy.example.com', port: 443, protocol: 'https' })
+  assert.deepEqual(parseJoinFields('', '7K2M'), { ok: true, code: '7K2M' })
+  assert.deepEqual(parseJoinFields('', 'piggy://192.168.1.20:53421#PIG-7K2M'),
+    { ok: true, code: '7K2M', address: '192.168.1.20', port: 53421, protocol: 'http' })
+  assert.deepEqual(parseJoinFields('https://piggy.example.com/#PIG-7K2M', ''),
+    { ok: true, code: '7K2M', address: 'piggy.example.com', port: 443, protocol: 'https' })
+  assert.deepEqual(parseJoinFields('https://piggy.example.com/#PIG-7K2M', 'PIG-7K2M').code, '7K2M')
+  assert.equal(parseJoinFields('https://piggy.example.com/#PIG-7K2M', 'PIG-ABCD').ok, false)
+  assert.equal(parseJoinFields('https://piggy.example.com/#PIG-7K2M', 'PIG-ABCD').reason.includes('不一致'), true)
+  assert.equal(parseJoinFields('', '').ok, false)
+  assert.equal(parseJoinFields('192.168.1.20', '7K2M').ok, false)
+  assert.equal(parseJoinFields('192.168.1.20:47824', '').ok, false)
+  assert.equal(parseJoinFields('ftp://piggy.example.com', '7K2M').ok, false)
+
+  assert.deepEqual(parseServerAddress('https://piggy.example.com'), { ok: true, address: 'piggy.example.com', port: 443, protocol: 'https' })
+  assert.deepEqual(parseServerAddress('http://203.0.113.8:47824'), { ok: true, address: '203.0.113.8', port: 47824, protocol: 'http' })
+  assert.equal(formatServerAddress({ protocol: 'https', address: 'piggy.example.com', port: 443 }), 'https://piggy.example.com')
+  assert.equal(formatServerAddress({ protocol: 'http', address: '192.168.1.20', port: 47824 }), 'http://192.168.1.20:47824')
+
+  const invite = formatInvite({ protocol: 'https', address: 'piggy.example.com', port: 443, code: '7K2M' })
+  assert.equal(invite, 'piggys://piggy.example.com:443#PIG-7K2M')
+  assert.deepEqual(parseRoomInput(invite),
+    { ok: true, code: '7K2M', address: 'piggy.example.com', port: 443, protocol: 'https' })
+  assert.equal(formatInvite({ protocol: 'http', address: '0.0.0.0', port: 47824, code: '7K2M' }), '')
+})
+
+test('软身份只接受固定字段；格式不对整块丢弃', async () => {
+  const { normalizeIdentity } = await import('../lib/room-protocol.js')
+  assert.deepEqual(normalizeIdentity({
+    v: 1, installId: 'install-12345678', machineCode: 'mc-2345-6789-abcd', pigId: 'pig-1',
+  }), {
+    v: 1, installId: 'install-12345678', machineCode: 'MC-2345-6789-ABCD', pigId: 'pig-1',
+  })
+  assert.deepEqual(normalizeIdentity({
+    v: 1, installId: 'install-12345678', machineCode: 'MC-2345-6789-ABCD',
+  }), {
+    v: 1, installId: 'install-12345678', machineCode: 'MC-2345-6789-ABCD', pigId: '',
+  })
+  assert.equal(normalizeIdentity(null), null)
+  assert.equal(normalizeIdentity({ v: 2, installId: 'install-12345678', machineCode: 'MC-2345-6789-ABCD' }), null)
+  assert.equal(normalizeIdentity({ v: 1, installId: 'short', machineCode: 'MC-2345-6789-ABCD' }), null)
+  assert.equal(normalizeIdentity({ v: 1, installId: 'install-12345678', machineCode: 'nope' }), null)
+})

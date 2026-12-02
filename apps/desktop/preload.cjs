@@ -108,6 +108,18 @@ function roomProfile(value) {
   }
 }
 
+/** 软身份只接受固定字段；格式不对整块丢弃，主进程还会再校验一次。 */
+function roomIdentity(value) {
+  const identity = value !== null && typeof value === 'object' ? value : null
+  if (identity === null) return null
+  const installId = typeof identity.installId === 'string' ? identity.installId.slice(0, 80) : ''
+  const machineCode = typeof identity.machineCode === 'string' ? identity.machineCode.trim().toUpperCase().slice(0, 32) : ''
+  const pigId = typeof identity.pigId === 'string' ? identity.pigId.slice(0, 128) : ''
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,79}$/.test(installId)) return null
+  if (!/^MC-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/.test(machineCode)) return null
+  return { v: 1, installId, machineCode, pigId }
+}
+
 /** 恢复事件只接受主屏 DIP 工作区；坏载荷不交给页面。 */
 function recoveryWorkArea(value) {
   const area = value === null || typeof value !== 'object' ? null : value.workArea
@@ -307,15 +319,24 @@ contextBridge.exposeInMainWorld('piggyShell', {
     host: (profile, options) => ipcRenderer.invoke('piggy:room:host', roomProfile(profile), {
       publicUrl: typeof options?.publicUrl === 'string' ? options.publicUrl.slice(0, 512) : '',
       port: Number.isSafeInteger(options?.port) ? options.port : 0,
+      identity: roomIdentity(options?.identity),
     }),
-    join: (input, profile) => ipcRenderer.invoke('piggy:room:join',
-      typeof input === 'string' ? input.slice(0, 512) : '', roomProfile(profile)),
+    join: (input, profile, options) => ipcRenderer.invoke('piggy:room:join',
+      input !== null && typeof input === 'object'
+        ? {
+            address: typeof input.address === 'string' ? input.address.slice(0, 512) : '',
+            code: typeof input.code === 'string' ? input.code.slice(0, 512) : '',
+          }
+        : (typeof input === 'string' ? input.slice(0, 512) : ''),
+      roomProfile(profile), roomIdentity(options?.identity)),
     open: () => ipcRenderer.invoke('piggy:room:open'),
     move: (x, y, facing) => ipcRenderer.invoke('piggy:room:move', Number(x) || 0, Number(y) || 0, Number(facing) < 0 ? -1 : 1),
     emote: (name, targetId, x, y, facing) => ipcRenderer.invoke('piggy:room:emote', String(name),
       typeof targetId === 'string' ? targetId.slice(0, 80) : '', Number(x) || 0, Number(y) || 0, Number(facing) < 0 ? -1 : 1),
     leave: () => ipcRenderer.invoke('piggy:room:leave'),
     copy: () => ipcRenderer.invoke('piggy:room:copy'),
+    /** 复制机器码等短文本（面板）；老外壳没有这个口子时页面退回 navigator.clipboard。 */
+    copyText: text => ipcRenderer.invoke('piggy:room:copy-text', typeof text === 'string' ? text.slice(0, 256) : ''),
     /** 扩展大窗口的游戏消息（外壳 0.6.8 起）：服务端校验格式、大小和速率。 */
     game: (seq, ext, op, data) => {
       let payload = {}
