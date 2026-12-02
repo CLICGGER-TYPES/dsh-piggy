@@ -49,6 +49,10 @@ export function createDesktopTray(options) {
     ])
   }
 
+  // 菜单是打开时快照，猪被页面/快捷方式显示后不能一直停在旧的「叫猪出来」。
+  // 右键弹菜单前重建一次；单击切换后也重建。
+  const refresh = () => { if (tray !== null && !tray.isDestroyed()) tray.setContextMenu(menu()) }
+
   async function create(gameDir) {
     version = await readVersion(gameDir)
     await options.autostart.refresh()
@@ -57,9 +61,10 @@ export function createDesktopTray(options) {
     tray = new options.Tray(icon.isEmpty() ? options.nativeImage.createEmpty() : icon)
     tray.setToolTip('dsh-piggy')
     // Windows：单击托盘图标叫猪出来 / 藏起来（右键是菜单）
-    tray.on('click', togglePig)
+    tray.on('click', () => { togglePig(); refresh() })
+    tray.on('right-click', refresh)
     tray.setContextMenu(menu())
   }
 
-  return { create }
+  return { create, refresh }
 }

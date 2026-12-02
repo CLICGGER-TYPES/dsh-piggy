@@ -113,11 +113,13 @@ export function createDesktopServices(deps) {
       hide: () => {
         deps.panel.close('tray')
         for (const pet of deps.pets.all()) { if (pet.window !== null && !pet.window.isDestroyed()) pet.window.hide() }
+        tray.refresh()
       },
       show: () => {
         for (const pet of deps.pets.all()) {
           if (pet.window !== null && !pet.window.isDestroyed() && !pet.window.isVisible()) pet.window.showInactive()
         }
+        tray.refresh()
       },
     },
     autostart,

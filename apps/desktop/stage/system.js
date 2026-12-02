@@ -89,16 +89,19 @@ export function createTray(options) {
     if (target.isVisible()) target.hide()
     else target.showInactive()
   }
-  tray.on('click', toggle)
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: win()?.isVisible() ? '藏起来' : '叫猪出来', click: toggle },
-    { label: '恢复小猪', click: () => { options.onRecover() } },
+  const menu = () => Menu.buildFromTemplate([
+    { label: win()?.isVisible() ? '藏起来' : '叫猪出来', click: () => { toggle(); tray.setContextMenu(menu()) } },
+    { label: '恢复小猪', click: () => { options.onRecover(); tray.setContextMenu(menu()) } },
     { label: '开机自启', type: 'checkbox', checked: options.autostart.on(), click: item => options.autostart.set(item.checked) },
     { label: '从 DSH 导入猪…', click: () => { options.importSave() } },
     { type: 'separator' },
     { label: `游戏版本 ${readVersion(options.gameDir)}`, enabled: false },
     { label: '退出', click: () => app.quit() },
-  ]))
+  ])
+  const refresh = () => { if (!tray.isDestroyed()) tray.setContextMenu(menu()) }
+  tray.on('click', () => { toggle(); refresh() })
+  tray.on('right-click', refresh)
+  tray.setContextMenu(menu())
   return tray
 }
 

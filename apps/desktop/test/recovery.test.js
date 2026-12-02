@@ -39,7 +39,11 @@ test('both tray implementations expose the same plain recovery label and scoped 
   const stagePreload = readFileSync(new URL('../stage/preload.cjs', import.meta.url), 'utf8')
   assert.match(main, /recoverPig,/)
   assert.match(desktopTray, /\{ label: '恢复小猪', click: \(\) => \{ options\.recoverPig\(\);/)
-  assert.match(stageSystem, /\{ label: '恢复小猪', click: \(\) => \{ options\.onRecover\(\) \} \}/)
+  assert.match(stageSystem, /\{ label: '恢复小猪', click: \(\) => \{ options\.onRecover\(\)/)
+  // The menu label is a snapshot; refresh before right-click and after toggles.
+  assert.match(desktopTray, /tray\.on\('right-click', refresh\)/)
+  assert.match(desktopTray, /return \{ create, refresh \}/)
+  assert.match(stageSystem, /tray\.on\('right-click', refresh\)/)
   assert.match(main, /piggy:recover/)
   assert.match(stageSystem, /stage:recover/)
   assert.match(preload, /onRecover: callback =>/)
