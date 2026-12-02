@@ -15,6 +15,9 @@
 
 养一只会长大、上学、打工、旅行，也会跟你搭话的小猪。QQ 宠物式的单机养成，动森 NookPhone 风格的界面；同一份代码提供两种形态：住在 DeepSeek Harness 网页里的 DSH 插件，和独立的桌面版。
 
+> **桌面版正在用 Rust 重构**  
+> 现有桌面版仍是 Electron。后续桌面客户端将改用 Rust 重写（GPUI + Bevy），代码放在独立仓库 [CLICGGER-TYPES/piggy](https://github.com/CLICGGER-TYPES/piggy)，采用 MIT 许可。新客户端尚在开发中；在它完成前，本仓库继续维护 DSH 插件和现有 Electron 桌面版。
+
 鼠标就能完成全部玩法。忙的时候，它会用背包里的东西照顾自己。游戏不注册模型工具，也不向对话注入宠物状态，照顾小猪不消耗模型 token。
 
 ## 亮点
