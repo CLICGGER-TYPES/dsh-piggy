@@ -80,6 +80,23 @@ function Find-Window([int]$ProcessId) {
  foreach ($item in $all) { if (-not $item.Current.IsOffscreen -and $item.Current.BoundingRectangle.Width -gt 80) { $script:LastRoot=$item; return $item } }
  return $null
 }
+function Find-InstallerWindow($Process) {
+ # The NSIS wrapper can hand off to a same-name child process (seen on
+ # Windows Server 2025). Match the standard dialog class and any process with
+ # the installer's image name instead of the initial PID only.
+ $name = $Process.ProcessName
+ $ids = @(Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+ $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
+ foreach ($item in $windows) {
+  if ($item.Current.IsOffscreen -or $item.Current.BoundingRectangle.Width -le 80) { continue }
+  if ($item.Current.ClassName -ne '#32770' -and $item.Current.Name -notmatch 'dsh-piggy') { continue }
+  if ($ids -contains $item.Current.ProcessId -or $item.Current.Name -match 'dsh-piggy') {
+   $script:LastRoot=$item
+   return $item
+  }
+ }
+ return $null
+}
 function Controls($Root,$Type) {
  $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$Type)
  return @($Root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition))
@@ -104,7 +121,7 @@ function Inventory([string]$Directory) {
 function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$Back=$false) {
  $before=Inventory $DataProfile
  $proc=Start-Process -FilePath $Installer -ArgumentList "/CURRENTUSER /D=$AppDir" -PassThru
- $root=Wait-Until { Find-Window $proc.Id } 'installer window'
+ $root=Wait-Until { Find-InstallerWindow $proc } 'installer window' 60
  $checks=@()
  for ($page=0;$page -lt 8;$page++) {
   $checks=Extension-Checks $root
@@ -337,6 +354,9 @@ try {
  }
  try {
   $script:LastRoot.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { @{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;id=$_.Current.AutomationId;rect=$_.Current.BoundingRectangle.ToString()} } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'failure-controls.json') -Encoding UTF8
+ } catch {}
+ try {
+  [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { @{name=$_.Current.Name;class=$_.Current.ClassName;pid=$_.Current.ProcessId;rect=$_.Current.BoundingRectangle.ToString();offscreen=$_.Current.IsOffscreen} } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'failure-windows.json') -Encoding UTF8
  } catch {}
  @{ok=$false;error=$_.Exception.ToString();cases=$Results} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Out 'report.json') -Encoding UTF8
  throw
