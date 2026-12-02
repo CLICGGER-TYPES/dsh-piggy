@@ -23,7 +23,11 @@ function fakeClient(options = {}) {
       }
     },
     wait() {
-      if (options.closedAfter) return wait(options.closedAfter).then(() => ({ status: 410, body: { ok: false, reason: 'host-left' } }))
+      if (options.closedAfter) {
+        const status = options.closedStatus ?? 410
+        const reason = options.closedReason ?? 'host-left'
+        return wait(options.closedAfter).then(() => ({ status, body: { ok: false, reason } }))
+      }
       return new Promise(() => {})
     },
     async update(payload) {
@@ -167,7 +171,8 @@ test('公网域名：回环监听 + 反向代理 Host，生成 HTTPS 邀请串�
   assert.equal(started.trustProxy, true)
   assert.equal(discovery, 0)
   assert.equal(hosted.publicUrl, 'https://piggy.example.com')
-  assert.equal(hosted.invite, `https://piggy.example.com/#PIG-${hosted.code}`)
+  assert.equal(hosted.invite, `piggys://piggy.example.com:443#PIG-${hosted.code}`)
+  assert.equal(hosted.webInvite, `https://piggy.example.com/#PIG-${hosted.code}`)
   assert.equal(hosted.localPort, 51234)
   await manager.leave()
 })
@@ -189,7 +194,8 @@ test('公网 IPv4 直连：监听所有网卡，邀请串带回公网地址和�
   assert.equal(started.advertisedPort, 47824)
   assert.equal(started.allowPublic, true)
   assert.equal(started.trustProxy, false)
-  assert.equal(hosted.invite, `http://203.0.113.8:47824/#PIG-${hosted.code}`)
+  assert.equal(hosted.invite, `piggy://203.0.113.8:47824#PIG-${hosted.code}`)
+  assert.equal(hosted.webInvite, `http://203.0.113.8:47824/#PIG-${hosted.code}`)
   await manager.leave()
 })
 
@@ -244,4 +250,53 @@ test('公网地址格式错误时给出可读原因；HTTPS 邀请串按 https �
   const result = await joined.join('https://piggy.example.com/#PIG-7K2M', PROFILE)
   assert.equal(result.ok, true)
   await joined.leave()
+})
+
+test('两字段加入：地址+房间码直接连，identity 透传，失败不暴露原始 reason', async () => {
+  let seen = null
+  const identity = { v: 1, installId: 'install-12345678', machineCode: 'MC-2345-6789-ABCD', pigId: 'pig-1' }
+  const manager = createRoomManager({
+    createClient: options => { seen = options; return fakeClient() },
+  })
+  const joined = await manager.join({ address: 'https://piggy.example.com', code: 'PIG-7K2M' }, PROFILE, { identity })
+  assert.equal(joined.ok, true)
+  assert.equal(seen.baseUrl, 'https://piggy.example.com:443')
+  assert.deepEqual(seen.identity, identity)
+  assert.equal(joined.invite, 'piggys://piggy.example.com:443#PIG-7K2M')
+  await manager.leave()
+
+  const banned = createRoomManager({
+    createClient: () => fakeClient({ joinError: 'banned-machine' }),
+  })
+  const refused = await banned.join({ address: '192.168.1.30:5000', code: '7K2M' }, PROFILE)
+  assert.equal(refused.ok, false)
+  assert.match(refused.reason, /这台设备/)
+  assert.equal(refused.code, 'banned-machine')
+  assert.doesNotMatch(refused.reason, /banned-machine/)
+
+  const full = createRoomManager({ createClient: () => fakeClient({ joinError: 'room-full' }) })
+  const busy = await full.join({ address: '192.168.1.30:5000', code: '7K2M' }, PROFILE)
+  assert.equal(busy.ok, false)
+  assert.match(busy.reason, /房间已满/)
+})
+
+test('轮询收到 kicked / banned 时保留原因，不降级成 room-closed', async () => {
+  const closed = []
+  const kicked = createRoomManager({
+    onClosed: event => closed.push(event),
+    findHost: async () => ({ address: '192.168.1.30', port: 5000 }),
+    createClient: () => fakeClient({ closedAfter: 15, closedReason: 'kicked' }),
+  })
+  await kicked.join({ address: '192.168.1.30:5000', code: '7K2M' }, PROFILE)
+  await wait(80)
+  assert.deepEqual(closed[0], { reason: 'kicked', code: 'kicked' })
+
+  const banned = createRoomManager({
+    onClosed: event => closed.push(event),
+    findHost: async () => ({ address: '192.168.1.30', port: 5001 }),
+    createClient: () => fakeClient({ closedAfter: 15, closedReason: 'banned-machine' }),
+  })
+  await banned.join({ address: '192.168.1.30:5001', code: '7K2M' }, PROFILE)
+  await wait(80)
+  assert.deepEqual(closed[1], { reason: 'banned', code: 'banned-machine' })
 })

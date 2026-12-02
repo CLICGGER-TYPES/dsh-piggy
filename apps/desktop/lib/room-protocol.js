@@ -2,7 +2,7 @@
 /** 房间协议里跨进程 / 跨设备共用的字段校验。 */
 import { isIP } from 'node:net'
 
-import { normalizeRoomCode } from './room-code.js'
+import { formatRoomCode, normalizeRoomCode } from './room-code.js'
 
 export const ROOM_MAX_PLAYERS = 32
 export const ROOM_MAX_NAME = 24
@@ -14,6 +14,9 @@ export const ROOM_IDLE_MS = 30_000
 export const ROOM_UPDATE_MIN_MS = 30
 
 const CLIENT_ID = /^[A-Za-z0-9_.:-]{1,80}$/u
+const INSTALL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,79}$/u
+const MACHINE_CODE = /^MC-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/u
+const PIG_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const STAGE = /^[a-z][a-z0-9-]{0,31}$/u
 const ART = /^(?:pigs\/[A-Za-z0-9._/-]{1,160}\.(?:png|webp)|custom-[a-z0-9-]{1,41})(?:\?v=[a-f0-9]{1,32})?$/u
 const INVITE = /^(piggy|piggys):\/\/([^/?#\s]+):(\d{1,5})#([^#\s]+)$/u
@@ -168,6 +171,147 @@ export function normalizeProfile(value) {
 /** @param {unknown} value */
 export function normalizeClientId(value) {
   return typeof value === 'string' && CLIENT_ID.test(value) ? value : null
+}
+
+/**
+ * 软身份：客户端自报，服务端只能当“声明”看，不能当强证明。
+ * 格式不对时整块丢弃，不阻塞加入；老服务端也不会收到这个字段。
+ * @param {unknown} value
+ * @returns {{v:1,installId:string,machineCode:string,pigId:string}|null}
+ */
+export function normalizeIdentity(value) {
+  const input = record(value)
+  if (input === null || input.v !== 1) return null
+  const installId = typeof input.installId === 'string' && INSTALL_ID.test(input.installId) ? input.installId : ''
+  const machineCode = typeof input.machineCode === 'string' ? input.machineCode.trim().toUpperCase() : ''
+  if (installId === '' || !MACHINE_CODE.test(machineCode)) return null
+  const pigId = typeof input.pigId === 'string' && PIG_ID.test(input.pigId) ? input.pigId : ''
+  return { v: 1, installId, machineCode, pigId }
+}
+
+function textOf(value, max) {
+  return typeof value === 'string' ? [...value.trim()].slice(0, max).join('') : ''
+}
+
+function parsePort(value) {
+  const port = Number(value)
+  return Number.isSafeInteger(port) && port >= 1 && port <= 65535 ? port : null
+}
+
+/**
+ * 服务器地址：`http(s)://host[:port]` 或 `host:port`。
+ * 裸域名/IP 必须带端口；域名 + 443 默认按 HTTPS。
+ * @param {unknown} value
+ * @returns {{ok:false,reason:string}|{ok:true,address:string,port:number,protocol:'http'|'https'}}
+ */
+export function parseServerAddress(value) {
+  const text = textOf(value, 512)
+  if (text === '') return { ok: false, reason: '请输入服务器地址' }
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(text)) {
+    if (!/^https?:\/\//iu.test(text)) return { ok: false, reason: '服务器地址只支持 http:// 或 https://' }
+    let url
+    try { url = new URL(text) } catch { return { ok: false, reason: '服务器地址格式不对' } }
+    if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '' ||
+        (url.pathname !== '/' && url.pathname !== '')) {
+      return { ok: false, reason: '服务器地址只要协议、主机和端口，不要带路径或参数' }
+    }
+    const address = url.hostname.toLowerCase()
+    const protocol = url.protocol === 'https:' ? 'https' : 'http'
+    const port = url.port === '' ? (protocol === 'https' ? 443 : 80) : parsePort(url.port)
+    if (!validRoomHost(address)) return { ok: false, reason: '服务器地址不对' }
+    if (port === null) return { ok: false, reason: '服务器端口不对' }
+    return { ok: true, address, port, protocol }
+  }
+  if (/[/?#@]/u.test(text) || text.includes('[') || text.includes(']')) {
+    return { ok: false, reason: '服务器地址格式不对' }
+  }
+  const match = /^([^:]+):(\d{1,5})$/u.exec(text)
+  if (match === null) {
+    if (text.includes(':')) return { ok: false, reason: '服务器端口不对' }
+    return { ok: false, reason: '服务器地址要带端口，例如 192.168.1.20:47824' }
+  }
+  const address = match[1].toLowerCase()
+  const port = parsePort(match[2])
+  if (!validRoomHost(address)) return { ok: false, reason: '服务器地址不对' }
+  if (port === null) return { ok: false, reason: '服务器端口不对' }
+  return { ok: true, address, port, protocol: port === 443 ? 'https' : 'http' }
+}
+
+function inviteLike(value) {
+  return /^(?:piggy|piggys):\/\//iu.test(value) || /^https?:\/\//iu.test(value)
+}
+
+/**
+ * 加入页两字段：服务器地址 + 房间码。
+ *
+ * - 房间码为空、地址为空：走老的局域网广播发现；
+ * - 地址是完整邀请串：直接用邀请串里的地址/码；
+ * - 地址是 URL/host:port：和房间码组合；
+ * - 任一字段粘贴完整邀请串都接受。
+ *
+ * @param {unknown} addressValue
+ * @param {unknown} codeValue
+ * @returns {{ok:false,reason:string}|{ok:true,code:string,address?:string,port?:number,protocol?:'http'|'https'}}
+ */
+export function parseJoinFields(addressValue, codeValue) {
+  const addressText = textOf(addressValue, 512)
+  const codeText = textOf(codeValue, 512)
+  if (addressText === '' && codeText === '') return { ok: false, reason: '请输入服务器地址和房间码' }
+
+  if (inviteLike(codeText)) {
+    const parsed = parseRoomInput(codeText)
+    if (parsed.ok !== true) return parsed
+    if (addressText !== '' && !inviteLike(addressText)) {
+      const explicit = normalizeRoomCode(addressText)
+      if (explicit !== null && explicit !== parsed.code) return { ok: false, reason: '邀请串里的房间码和填写的房间码不一致' }
+    }
+    return parsed
+  }
+
+  if (inviteLike(addressText)) {
+    if (/^piggys?:\/\//iu.test(addressText) || addressText.includes('#')) {
+      const parsed = parseRoomInput(addressText)
+      if (parsed.ok !== true) return parsed
+      if (codeText !== '') {
+        const explicit = normalizeRoomCode(codeText)
+        if (explicit === null) return { ok: false, reason: '房间码是 4 位，例如 7K2M' }
+        if (explicit !== parsed.code) return { ok: false, reason: '邀请串里的房间码和填写的房间码不一致' }
+      }
+      return parsed
+    }
+  }
+
+  const code = normalizeRoomCode(codeText)
+  if (code === null) {
+    return { ok: false, reason: codeText === '' ? '请输入房间码' : '房间码是 4 位，例如 7K2M' }
+  }
+  if (addressText === '') return { ok: true, code }
+  const server = parseServerAddress(addressText)
+  if (server.ok !== true) return server
+  return { ok: true, code, address: server.address, port: server.port, protocol: server.protocol }
+}
+
+/**
+ * 标准邀请串：`piggy://host:port#PIG-CODE` / `piggys://...`。
+ * @param {{protocol?:unknown,address:unknown,port:unknown,code:unknown}} value
+ */
+export function formatInvite(value) {
+  const protocol = value?.protocol === 'https' ? 'https' : 'http'
+  const address = typeof value?.address === 'string' ? value.address.trim().toLowerCase() : ''
+  const port = parsePort(value?.port)
+  const code = normalizeRoomCode(value?.code)
+  if (!validRoomHost(address) || port === null || code === null) return ''
+  return `${protocol === 'https' ? 'piggys' : 'piggy'}://${address}:${port}#${formatRoomCode(code)}`
+}
+
+/** 界面展示用：省略默认端口。 */
+export function formatServerAddress(value) {
+  const protocol = value?.protocol === 'https' ? 'https' : 'http'
+  const address = typeof value?.address === 'string' ? value.address.trim().toLowerCase() : ''
+  const port = parsePort(value?.port)
+  if (!validRoomHost(address) || port === null) return ''
+  const defaultPort = protocol === 'https' ? 443 : 80
+  return `${protocol}://${address}${port === defaultPort ? '' : ':' + port}`
 }
 
 /**
