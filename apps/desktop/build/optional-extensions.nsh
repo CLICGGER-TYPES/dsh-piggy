@@ -103,7 +103,7 @@ Var /GLOBAL optExtFile
   ; Allocate TOOLINFO + 512 bytes of UTF-16 text in one block. Do not use
   ; "&t256" inside System::Call's "*" allocation: that form corrupts the
   ; heap on the 32-bit NSIS runtime and closes the wizard when the page opens.
-  System::Alloc ${OPTEXT_TOOLINFO_SIZE}+512 $R0
+  System::Alloc 560 $R0
   StrCpy ${STORE} $R0
   IntPtrOp $R1 $R0 + ${OPTEXT_TOOLINFO_SIZE}
   System::Call 'kernel32::lstrcpyW(p $R1, w "${NOTE}")'
