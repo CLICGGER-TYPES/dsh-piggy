@@ -91,6 +91,14 @@ function Find-InstallerWindow($Process) {
   if ($item.Current.IsOffscreen -or $item.Current.BoundingRectangle.Width -le 80) { continue }
   if ($item.Current.ClassName -ne '#32770' -and $item.Current.Name -notmatch 'dsh-piggy') { continue }
   if ($ids -contains $item.Current.ProcessId -or $item.Current.Name -match 'dsh-piggy') {
+   # Ignore the short-lived extraction splash: the real wizard has a Next
+   # button (ID 1). Returning a splash made Click-Id wait on a dead handle.
+   $handle = [PiggyNative]::GetDlgItem([IntPtr]$item.Current.NativeWindowHandle,1)
+   if ($handle -eq [IntPtr]::Zero) {
+    Write-Host ('Installer candidate without Next: pid=' + $item.Current.ProcessId + ' class=' + $item.Current.ClassName + ' name=' + $item.Current.Name)
+    continue
+   }
+   Write-Host ('Installer window: pid=' + $item.Current.ProcessId + ' class=' + $item.Current.ClassName + ' name=' + $item.Current.Name)
    $script:LastRoot=$item
    return $item
   }
