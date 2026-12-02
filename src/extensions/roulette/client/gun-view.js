@@ -51,26 +51,31 @@ function pigSlot(app, className, label) {
 }
 
 /**
- * 转轮停稳后的对峙图：整枪在中间，左边侦探猪、右边你；枪口朝当前回合的人。
+ * 转轮停稳后的对峙图：整枪在中间，左边对手、右边你；枪口朝当前回合的人。
  * 装弹阶段不画这张图，只保留可点的弹巢特写。
+ * 联机牌桌传入对手昵称；单机 AI 牌桌不传，保持「侦探猪」文案。
+ * @param {{ opponentLabel?: string, youLabel?: string }} [options]
  */
-export function renderDuel(app, game, data) {
+export function renderDuel(app, game, data, options = {}) {
   const match = data.match
   const state = gunState(game, match)
   const art = GUN_ART[state]
+  const opponentLabel = options.opponentLabel ?? '侦探猪'
+  const youLabel = options.youLabel ?? '你'
   const target = match !== null && match.turn === 'you' ? 'you' : 'ai'
+  const targetLabel = target === 'you' ? youLabel : opponentLabel
   const scene = app.el('div', 'rt-duel rt-duel-' + target + ' rt-duel-' + state)
   scene.setAttribute('data-gun-state', state)
   scene.setAttribute('data-gun-art', art.asset)
   scene.setAttribute('role', 'img')
-  scene.setAttribute('aria-label', '枪口朝向' + (target === 'you' ? '你' : '侦探猪') + '，' + art.label)
+  scene.setAttribute('aria-label', '枪口朝向' + targetLabel + '，' + art.label)
   scene.appendChild(assetImage(app, 'duel-west.webp', 'rt-duel-bg'))
-  scene.appendChild(pigSlot(app, 'rt-duel-pig-ai', '侦探猪'))
-  scene.appendChild(pigSlot(app, 'rt-duel-pig-you', '你'))
+  scene.appendChild(pigSlot(app, 'rt-duel-pig-ai', opponentLabel))
+  scene.appendChild(pigSlot(app, 'rt-duel-pig-you', youLabel))
   const gun = app.el('div', 'rt-duel-gun-wrap')
   gun.appendChild(assetImage(app, art.asset, 'rt-duel-gun'))
   scene.appendChild(gun)
-  scene.appendChild(app.el('div', 'rt-duel-turn', target === 'you' ? '枪口朝你' : '枪口朝侦探猪'))
+  scene.appendChild(app.el('div', 'rt-duel-turn', '枪口朝' + targetLabel))
   if (match.bulletCount > 0) {
     const ammo = app.el('div', 'rt-duel-ammo')
     ammo.appendChild(app.el('span', null, '剩'))

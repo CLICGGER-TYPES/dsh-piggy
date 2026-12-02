@@ -6,6 +6,7 @@
 
 import { passFee, ONLINE_STAKE_MAX, ONLINE_STAKE_MIN } from '../online.js'
 import { money } from './game.js'
+import { renderDuel } from './gun-view.js'
 import { renderBoard, renderLives, renderMeta } from './pages.js'
 import { action, chip, footer, pageHead } from './ui.js'
 
@@ -348,6 +349,8 @@ export function renderOnlineTable(app, online, game) {
   const selfId = room !== null ? room.selfId : ''
   const seat = view.hostId === selfId ? 'host' : 'guest'
   const opponentName = nameOf(room, view.hostId === selfId ? view.guestId : view.hostId)
+  // 公开的 fired 是本局已开枪数；装弹清零，开枪后显示 3b，新弹巢回到 2c。
+  online.ui.firedRound = view.stage === 'arming' ? 0 : Number(view.fired) > 0 ? view.round : 0
   const mapped = mapMatch(data, view, seat)
   const root = app.el('div', 'rt-page rt-table rt-online-table')
   const sub = '第 ' + view.round + ' 局 · ' + (view.settings.format === 'bestOf3' ? '三局两胜' : '单局') + ' · 对手 ' + opponentName
@@ -357,7 +360,13 @@ export function renderOnlineTable(app, online, game) {
   if (view.stage === 'matchOver') {
     root.appendChild(renderOnlineResult(app, online, view, seat))
   } else {
-    root.appendChild(renderBoard(app, { ui: online.ui, load: function (index) { online.arm(index) } }, mapped, seat === 'host'))
+    if (view.stage === 'arming') {
+      // 装弹时只显示可点弹巢；联机只有房主能装。
+      root.appendChild(renderBoard(app, { ui: online.ui, load: function (index) { online.arm(index) } }, mapped, seat === 'host'))
+    } else {
+      // 转轮停稳后和 AI 牌桌共用整枪对峙；对手名按本机视角替换「侦探猪」。
+      root.appendChild(renderDuel(app, { ui: online.ui }, mapped, { opponentLabel: opponentName, youLabel: '你' }))
+    }
     const status = app.el('div', 'rt-status', statusText(view, seat, opponentName))
     status.setAttribute('role', 'status')
     status.setAttribute('aria-live', 'polite')

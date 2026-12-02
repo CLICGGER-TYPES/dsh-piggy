@@ -1212,6 +1212,7 @@
       waiting: false,
       flash: "",
       spinning: false,
+      firedRound: 0,
       leaveConfirm: false,
       net: null,
       settled: "",
@@ -1539,23 +1540,26 @@
     slot.appendChild(app.el("span", "rt-duel-label", label));
     return slot;
   }
-  function renderDuel(app, game2, data) {
+  function renderDuel(app, game2, data, options = {}) {
     const match = data.match;
     const state = gunState(game2, match);
     const art = GUN_ART[state];
+    const opponentLabel = options.opponentLabel ?? "\u4FA6\u63A2\u732A";
+    const youLabel = options.youLabel ?? "\u4F60";
     const target = match !== null && match.turn === "you" ? "you" : "ai";
+    const targetLabel = target === "you" ? youLabel : opponentLabel;
     const scene = app.el("div", "rt-duel rt-duel-" + target + " rt-duel-" + state);
     scene.setAttribute("data-gun-state", state);
     scene.setAttribute("data-gun-art", art.asset);
     scene.setAttribute("role", "img");
-    scene.setAttribute("aria-label", "\u67AA\u53E3\u671D\u5411" + (target === "you" ? "\u4F60" : "\u4FA6\u63A2\u732A") + "\uFF0C" + art.label);
+    scene.setAttribute("aria-label", "\u67AA\u53E3\u671D\u5411" + targetLabel + "\uFF0C" + art.label);
     scene.appendChild(assetImage(app, "duel-west.webp", "rt-duel-bg"));
-    scene.appendChild(pigSlot(app, "rt-duel-pig-ai", "\u4FA6\u63A2\u732A"));
-    scene.appendChild(pigSlot(app, "rt-duel-pig-you", "\u4F60"));
+    scene.appendChild(pigSlot(app, "rt-duel-pig-ai", opponentLabel));
+    scene.appendChild(pigSlot(app, "rt-duel-pig-you", youLabel));
     const gun = app.el("div", "rt-duel-gun-wrap");
     gun.appendChild(assetImage(app, art.asset, "rt-duel-gun"));
     scene.appendChild(gun);
-    scene.appendChild(app.el("div", "rt-duel-turn", target === "you" ? "\u67AA\u53E3\u671D\u4F60" : "\u67AA\u53E3\u671D\u4FA6\u63A2\u732A"));
+    scene.appendChild(app.el("div", "rt-duel-turn", "\u67AA\u53E3\u671D" + targetLabel));
     if (match.bulletCount > 0) {
       const ammo = app.el("div", "rt-duel-ammo");
       ammo.appendChild(app.el("span", null, "\u5269"));
@@ -2395,6 +2399,7 @@
     const selfId = room !== null ? room.selfId : "";
     const seat = view.hostId === selfId ? "host" : "guest";
     const opponentName = nameOf(room, view.hostId === selfId ? view.guestId : view.hostId);
+    online2.ui.firedRound = view.stage === "arming" ? 0 : Number(view.fired) > 0 ? view.round : 0;
     const mapped = mapMatch(data, view, seat);
     const root = app.el("div", "rt-page rt-table rt-online-table");
     const sub = "\u7B2C " + view.round + " \u5C40 \xB7 " + (view.settings.format === "bestOf3" ? "\u4E09\u5C40\u4E24\u80DC" : "\u5355\u5C40") + " \xB7 \u5BF9\u624B " + opponentName;
@@ -2406,9 +2411,13 @@
     if (view.stage === "matchOver") {
       root.appendChild(renderOnlineResult(app, online2, view, seat));
     } else {
-      root.appendChild(renderBoard(app, { ui: online2.ui, load: function(index) {
-        online2.arm(index);
-      } }, mapped, seat === "host"));
+      if (view.stage === "arming") {
+        root.appendChild(renderBoard(app, { ui: online2.ui, load: function(index) {
+          online2.arm(index);
+        } }, mapped, seat === "host"));
+      } else {
+        root.appendChild(renderDuel(app, { ui: online2.ui }, mapped, { opponentLabel: opponentName, youLabel: "\u4F60" }));
+      }
       const status = app.el("div", "rt-status", statusText2(view, seat, opponentName));
       status.setAttribute("role", "status");
       status.setAttribute("aria-live", "polite");

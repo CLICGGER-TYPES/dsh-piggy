@@ -32,6 +32,7 @@ export function createOnline(deps) {
     waiting: false,
     flash: '',
     spinning: false,
+    firedRound: 0,
     leaveConfirm: false,
     net: null,
     settled: '',
