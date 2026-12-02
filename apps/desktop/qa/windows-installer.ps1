@@ -289,27 +289,27 @@ try {
  Run-Game 'none' $DataProfile 1
  Install-Pick 'single' @('mine') $false $true
  Run-Game 'single' $DataProfile 2
- Install-Pick 'all' @('farm','mine','blindbox','gacha','pig-puzzle')
- Run-Game 'all' $DataProfile 5
- Run-Game 'restart' $DataProfile 5
- Run-Game 'split-external' $DataProfile 5 $false $false 'split' $true
- Run-Game 'stage-external' $DataProfile 5 $false $false 'stage' $true
+ Install-Pick 'all' @('farm','mine','blindbox','gacha','pig-puzzle','roulette')
+ Run-Game 'all' $DataProfile 6
+ Run-Game 'restart' $DataProfile 6
+ Run-Game 'split-external' $DataProfile 6 $false $false 'split' $true
+ Run-Game 'stage-external' $DataProfile 6 $false $false 'stage' $true
  Install-Pick 'upgrade-subset' @('mine')
- Run-Game 'upgrade-subset' $DataProfile 5
+ Run-Game 'upgrade-subset' $DataProfile 6
  $before=Inventory $DataProfile
  $exeHash=(Get-FileHash (Join-Path $AppDir 'dsh-piggy.exe')).Hash
- Install-Pick 'cancel' @('farm','mine','blindbox','gacha','pig-puzzle') $true
+ Install-Pick 'cancel' @('farm','mine','blindbox','gacha','pig-puzzle','roulette') $true
  if ($exeHash -ne (Get-FileHash (Join-Path $AppDir 'dsh-piggy.exe')).Hash) { throw 'Cancel changed installed executable' }
- Install-Pick 'fresh-all' @('farm','mine','blindbox','gacha','pig-puzzle')
+ Install-Pick 'fresh-all' @('farm','mine','blindbox','gacha','pig-puzzle','roulette')
  node (Join-Path $Repository 'apps/desktop/qa/seed-installer-profile.mjs') (Join-Path $LegacyProfile 'dsh-piggy') $Repository
  if ($LASTEXITCODE -ne 0) { throw 'Legacy fixture seed failed' }
  Move-Item (Join-Path $LegacyProfile 'dsh-piggy/proxy.json') (Join-Path $LegacyProfile 'proxy.json')
  $oldHash=Inventory $LegacyProfile
- Run-Game 'default-migration' $DefaultProfile 5 $false $true
+ Run-Game 'default-migration' $DefaultProfile 6 $false $true
  if ($oldHash -ne (Inventory $LegacyProfile)) { throw 'Native default migration changed original legacy files' }
  Move-Item $DefaultProfile (Join-Path $Qa 'migrated-default-backup')
  Move-Item $LegacyProfile (Join-Path $Qa 'original-legacy-backup')
- Run-Game 'fresh-hatch' $DefaultProfile 5 $true $true
+ Run-Game 'fresh-hatch' $DefaultProfile 6 $true $true
  $before=Inventory $DataProfile
  $freshBefore=Inventory $DefaultProfile
  $uninstall=Start-Process (Join-Path $AppDir 'Uninstall dsh-piggy.exe') -ArgumentList "/S _?=$AppDir" -PassThru
@@ -318,7 +318,7 @@ try {
  if ($before -ne (Inventory $DataProfile)) { throw 'Uninstall changed personal save or extensions' }
  if ($freshBefore -ne (Inventory $DefaultProfile)) { throw 'Uninstall changed default-profile save or extensions' }
  $Results.Add(@{case='uninstall';saveUntouched=$true;exitCode=$uninstall.ExitCode})
- if($Portable){Run-Game 'public-portable' $DataProfile 5 $false $false 'split' $false $Portable}
+ if($Portable){Run-Game 'public-portable' $DataProfile 6 $false $false 'split' $false $Portable}
  @{ok=$true;cases=$Results;vm='GitHub windows-latest';input='native Win32 mouse';version='QA only, not published'} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Out 'report.json') -Encoding UTF8
 } catch {
  try { Screenshot 'failure-desktop' } catch {}
