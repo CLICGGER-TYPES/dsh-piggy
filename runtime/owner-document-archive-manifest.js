@@ -14,7 +14,7 @@ import { OWNER_DOCUMENT_VERSION, ownerDocumentFromLegacyV15, parseOwnerDocument,
 import { PACKAGE_VERSION } from '../src/host/snapshot.js'
 import { createSaveArchive, parseSaveArchive } from './save-archive.js'
 import { readZip, makeZip } from './save-zip.js'
-import { validateWorkEvent, workEventKey } from './work-events.js'
+import { WORK_RECEIPT_LIMIT, validateWorkEvent, workEventKey } from './work-events.js'
 
 export const OWNER_ARCHIVE_FORMAT = 'dsh-piggy-owner-document'
 export const OWNER_ARCHIVE_VERSION = 1
@@ -78,7 +78,7 @@ export function assertOwnerReferences(document) {
 /** @param {unknown} value @param {import('../store/owner-document.js').OwnerDocument} document */
 export function validateOwnerReceipts(value, document) {
   if (!isRecord(value) || Object.keys(value).sort().join(',') !== 'receipts,version' ||
-      value.version !== 2 || !Array.isArray(value.receipts) || value.receipts.length > 20_000) {
+      value.version !== 2 || !Array.isArray(value.receipts) || value.receipts.length > WORK_RECEIPT_LIMIT) {
     throw new Error('owner work receipts are invalid; evidence preserved')
   }
   const pigIds = new Set(document.pigs.map(pig => pig.pigId)), seen = new Set()

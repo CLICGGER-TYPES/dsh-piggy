@@ -162,17 +162,26 @@ export function probeProcess(pid, platform = process.platform, options = {}) {
   }
 }
 
+/** 进程级自身份缓存；同一进程在不注入自定义 probe/identity 时只探测一次，避免反复拉起子进程。 */
+let cachedSelfPid = 0
+let cachedSelfIdentity = null
+
 /** 本进程身份；同一个进程只取一次。 */
-function selfIdentity(probe, injected) {
+function selfIdentity(probe, injected, useCache = false) {
   if (injected !== undefined) return identityOf(injected)
+  if (useCache && cachedSelfPid === process.pid && cachedSelfIdentity !== null) return cachedSelfIdentity
   const probed = probe(process.pid)
   const fromProbe = probed?.alive === true ? identityOf(probed) : null
-  if (fromProbe !== null) return fromProbe
-  return identityOf({
+  const result = fromProbe ?? identityOf({
     startedAt: Date.now() - process.uptime() * 1000,
     execPath: process.execPath,
     name: basename(process.execPath),
   })
+  if (useCache && result !== null) {
+    cachedSelfPid = process.pid
+    cachedSelfIdentity = result
+  }
+  return result
 }
 
 /** 把旧 owner 标记移到 `<lock>.stale-<ts>/`；返回是否成功交接。 */
@@ -219,7 +228,8 @@ export function acquireGameLock(statePath, options = {}) {
   const nonce = randomBytes(16).toString('hex')
   const name = `${nonce}.json`
   const candidate = `${fixed}.${nonce}.tmp`
-  const identity = selfIdentity(probe, options.identity)
+  const useSelfCache = options.probe === undefined && options.identity === undefined
+  const identity = selfIdentity(probe, options.identity, useSelfCache)
   mkdirSync(candidate, { recursive: false, mode: 0o700 })
   writeFileSync(`${candidate}/${name}`, JSON.stringify({ pid: process.pid, nonce, identity }), { flag: 'wx', mode: 0o600 })
   let published = false

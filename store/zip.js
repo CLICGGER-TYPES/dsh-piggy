@@ -18,7 +18,7 @@ export function makeZip(entries) {
   return Buffer.concat([...locals, centralBytes, end])
 }
 
-export function readZip(buffer, { maxBytes = 32 * 1024 * 1024, maxFiles = 512, maxFileBytes = 8 * 1024 * 1024, allowDirectories = false } = {}) {
+export function readZip(buffer, { maxBytes = 64 * 1024 * 1024, maxFiles = 512, maxFileBytes = 32 * 1024 * 1024, allowDirectories = false } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length > maxBytes) throw new Error('存档 ZIP 太大或格式无效')
   const endAt = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
   if (endAt < 0 || endAt + 22 > buffer.length) throw new Error('存档 ZIP 不完整')

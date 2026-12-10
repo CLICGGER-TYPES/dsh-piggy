@@ -3,6 +3,8 @@
 export const WORK_EVENT_VERSION = 1
 export const WORK_EVENT_TYPES = Object.freeze(['message', 'turn', 'tool', 'toolError', 'agentError'])
 export const WORK_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+export const WORK_RECEIPT_LIMIT = 100_000
+export const WORK_RECEIPT_MAX_BYTES = 32 * 1024 * 1024
 
 /** @typedef {{version:1,source:string,id:string,type:'message'|'turn'|'tool'|'toolError'|'agentError',at:number}} WorkEvent */
 

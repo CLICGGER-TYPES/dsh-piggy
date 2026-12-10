@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  DYNAMIC_MAP_RULES, MERGE_RULES, MERGE_RULES_VERSION, MergeError, assertMergeable, mergeReceipts, mergeSaveStates,
+  DYNAMIC_MAP_RULES, MERGE_RECEIPT_LIMIT, MERGE_RULES, MERGE_RULES_VERSION, MergeError, assertMergeable, mergeReceipts, mergeSaveStates,
   mergeSummary, migrate, hatchEgg, missingMergeRules, resumeSuspendedPig, suspensionFingerprint, dayKeyFor,
 } from '../../../src/host/core.js'
 import { ACHIEVEMENTS, FISH } from '../../../packages/pet-core/src/data.js'
@@ -211,7 +211,7 @@ test('收据：并集、同 key 不同内容保留 T 并警告、窗口外剔除
   assert.equal(merged.receipts.length, 2)
   assert.equal(merged.receipts[0].type, 'turn')
   assert.match(merged.warnings.join(' '), /内容不同/)
-  assert.throws(() => mergeReceipts(Array.from({ length: 20001 }, (_, index) => receipt(index)), [], NOW), error => error instanceof MergeError && error.code === 'too-many-receipts')
+  assert.throws(() => mergeReceipts(Array.from({ length: MERGE_RECEIPT_LIMIT + 1 }, (_, index) => receipt(index)), [], NOW), error => error instanceof MergeError && error.code === 'too-many-receipts')
 })
 
 test('身份和偏好的「改…」：合法值写入；非法组合拒绝；不消耗 profileEdits', () => {

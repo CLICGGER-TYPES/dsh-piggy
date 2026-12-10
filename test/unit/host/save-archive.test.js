@@ -222,7 +222,12 @@ test('存档总展开体积校验包含 backup.json 清单本身', () => {
       writeFileSync(join(root, 'skins', `${skin.art}${scene === 'idle' ? '' : '-' + scene}.svg`), body)
     }
 
-    const statePath = join(root, 'state.json'), state = { version: 14, name: 'big', customSkins: skins, filler: 'x'.repeat(90_000) }
+    const skinsTotal = skins.length * REQUIRED_SKIN_SCENES.length * body.length
+    const statePath = join(root, 'state.json')
+    const baseState = { version: 14, name: 'big', customSkins: skins, filler: '' }
+    const baseBytes = Buffer.byteLength(JSON.stringify(baseState))
+    const targetFiller = Math.max(0, 64 * 1024 * 1024 - skinsTotal - baseBytes - 4096)
+    const state = { ...baseState, filler: 'x'.repeat(targetFiller) }
     const stateBytes = Buffer.from(JSON.stringify(state)), files = new Map([['state.json', stateBytes]])
     for (const skin of skins) for (const scene of REQUIRED_SKIN_SCENES) {
       files.set(`skins/${skin.art}${scene === 'idle' ? '' : '-' + scene}.svg`, body)
@@ -230,8 +235,8 @@ test('存档总展开体积校验包含 backup.json 清单本身', () => {
     const manifest = { version: 1, gameVersion: '', stateVersion: 14, createdAt: NOW,
       files: Object.fromEntries([...files].map(([name, value]) => [name, { size: value.length, sha256: createHash('sha256').update(value).digest('hex') }])) }
     const manifestBytes = Buffer.from(JSON.stringify(manifest))
-    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) <= 32 * 1024 * 1024)
-    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) + manifestBytes.length > 32 * 1024 * 1024)
+    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) <= 64 * 1024 * 1024)
+    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) + manifestBytes.length > 64 * 1024 * 1024)
     assert.throws(() => createSaveArchive({ statePath, state, gameVersion: '', nowMs: NOW }), /备份上限/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
@@ -253,7 +258,7 @@ test('超限 receipts 文件拒绝导出', () => {
     mkdirSync(`${s.statePath}.work-events`)
     const receiptsPath = join(`${s.statePath}.work-events`, 'receipts.json')
     writeFileSync(receiptsPath, '{}')
-    truncateSync(receiptsPath, 8 * 1024 * 1024 + 1)
+    truncateSync(receiptsPath, 32 * 1024 * 1024 + 1)
     assert.throws(() => createSaveArchive({ statePath: s.statePath, state: s.state, nowMs: NOW }), /超过大小上限/)
   } finally { s.cleanup() }
 })

@@ -9,10 +9,47 @@ import { acquireGameLock } from './owner-lock.js'
 import { secureDirectory } from './work-directory.js'
 export { secureDirectory } from './work-directory.js'
 
+export const WORK_EVENT_BATCH_LIMIT = 256
+const SINGLE_BODY_LIMIT = 16384
+const BATCH_BODY_LIMIT = 262144
 
 function send(response, status, body, headers = {}) {
   response.writeHead(status, { ...headers, 'content-type': 'application/json', 'cache-control': 'no-store' })
   response.end(JSON.stringify(body))
+}
+
+async function readJsonBody(request, limit) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > limit) throw workError('body too large', 413)
+    chunks.push(chunk)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+  catch { throw workError('invalid json') }
+}
+
+/** 兼容未实现 acceptWorkEvents 的精简/旧版 runtime，按输入顺序逐条回退。 */
+async function fallbackBatch(runtime, events) {
+  const results = []
+  for (const raw of events) {
+    const rawId = raw && typeof raw === 'object' && typeof raw.id === 'string' ? raw.id : ''
+    try {
+      const item = await runtime.acceptWorkEvent(raw)
+      results.push({ ...(rawId ? { id: rawId } : {}), ...item })
+    } catch (error) {
+      const status = error?.status ?? 503
+      if (status >= 500) throw error
+      results.push({
+        ok: false,
+        ...(rawId ? { id: rawId } : {}),
+        status,
+        reason: error?.message ?? 'invalid work event',
+      })
+    }
+  }
+  return { ok: true, results }
 }
 
 export async function startWorkEventServer({ directory, runtime }) {
@@ -39,24 +76,35 @@ export async function startWorkEventServer({ directory, runtime }) {
     }
     if (request.method === 'GET' && request.url === '/health') {
       return send(response, 200, { ok: true, role: 'piggy-work-events', version: 1,
-        eventTypes: WORK_EVENT_TYPES, receiptWindowMs: WORK_EVENT_WINDOW_MS, acknowledgement: 'game-committed' })
+        eventTypes: WORK_EVENT_TYPES, receiptWindowMs: WORK_EVENT_WINDOW_MS,
+        batchLimit: WORK_EVENT_BATCH_LIMIT, acknowledgement: 'game-committed' })
     }
-    if (request.method !== 'POST' || request.url !== '/events') throw workError('not found', 404)
+    if (request.method !== 'POST' || (request.url !== '/events' && request.url !== '/events/batch')) {
+      throw workError('not found', 404)
+    }
     if (counts.has('content-encoding') || counts.get('content-type') !== 1 ||
         !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '')) {
       throw workError('json required', 415)
     }
-    const chunks = []
-    let size = 0
-    for await (const chunk of request) {
-      size += chunk.length
-      if (size > 16384) throw workError('body too large', 413)
-      chunks.push(chunk)
+    if (request.url === '/events') {
+      const event = await readJsonBody(request, SINGLE_BODY_LIMIT)
+      return send(response, 200, await runtime.acceptWorkEvent(event))
     }
-    let event
-    try { event = JSON.parse(Buffer.concat(chunks).toString('utf8')) }
-    catch { throw workError('invalid json') }
-    send(response, 200, await runtime.acceptWorkEvent(event))
+    const payload = await readJsonBody(request, BATCH_BODY_LIMIT)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        Object.keys(payload).sort().join(',') !== 'events,version' || payload.version !== 1 ||
+        !Array.isArray(payload.events) || payload.events.length === 0 || payload.events.length > WORK_EVENT_BATCH_LIMIT) {
+      throw workError('invalid work event batch')
+    }
+    const out = typeof runtime.acceptWorkEvents === 'function'
+      ? await runtime.acceptWorkEvents(payload.events)
+      : await fallbackBatch(runtime, payload.events)
+    const allRateLimited = Array.isArray(out?.results) && out.results.length > 0 &&
+      out.results.every(item => item && item.ok === false && item.status === 429)
+    if (allRateLimited) {
+      return send(response, 429, { ok: false, reason: out.results[0].reason ?? 'work receipt capacity reached' }, { 'retry-after': '60' })
+    }
+    send(response, 200, out)
   }
 
   const server = createServer({ maxHeaderSize: 16384 }, (request, response) => {

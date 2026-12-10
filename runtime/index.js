@@ -338,6 +338,22 @@ export function createGameRuntime(options) {
         throw error
       }
     },
+    acceptWorkEvents(events, binding) {
+      guards.assertAccepting()
+      guards.selectSession(binding)
+      try {
+        guards.available()
+        const result = ledger.receiveBatch(store, events)
+        if (result.appliedCount > 0) {
+          epoch += 1
+          options.onStateChanged?.()
+        }
+        return { ok: true, results: result.results }
+      } catch (error) {
+        store.journal?.record?.('error', 'work', '工作事务未确认，保留现场', { reason: error.message })
+        throw error
+      }
+    },
     dispatchCommand(command, input, binding) {
       guards.assertAccepting()
       guards.selectSession(binding)
