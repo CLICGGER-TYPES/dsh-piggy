@@ -8,13 +8,14 @@ import { num, obj, str } from './values.js'
 
 const STATES = ['connecting', 'connected', 'reconnecting', 'disconnected', 'merging']
 
-/** @returns {null | {state: string, lastAt: number, queued: number, merged: boolean, dead: boolean}} */
+/** @returns {null | {state: string, lastAt: number, queued: number, merged: boolean, dead: boolean, workOnly?: boolean}} */
 export function normalizeLink(raw) {
   const link = obj(raw)
   const state = str(link.state, '')
   if (!STATES.includes(state)) return null
   return {
     state,
+    ...(link.workOnly === true ? { workOnly: true } : {}),
     lastAt: num(link.lastAt, 0),
     queued: num(link.queued, 0),
     merged: link.merged === true,

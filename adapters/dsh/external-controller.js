@@ -3,7 +3,7 @@
  * DSH 外部桌宠控制器：发现、连接、暂存/恢复、投递、面板代理、合并与退役。
  *
  * 内嵌运行时只在普通模式存在；外部模式关闭它，工作事件只进 outbox，面板请求
- * 通过独立令牌的配对接口转发。合并期间源端冻结，提交成功后退役。
+ * 只在有独立配对接口时转发。原生 piggy 仅接收工作事件，不提供面板和合并。
  *
  * @module dsh-piggy/adapters/dsh/external-controller
  */
@@ -111,23 +111,41 @@ export function createExternalController(options) {
     }
   }
 
-  async function refresh() {
+  const forwarding = () => mode === 'external' && config?.target?.workOnly === true
+
+  async function refresh(requested = '') {
     if (session.disposed) return { ok: false, reason: SESSION_BOUNDARY.DISPOSED }
     if (configCorrupt) return { ok: false, reason: 'config-corrupt' }
+    const previousMode = mode
     const result = await detectDesktop({ fetch: fetchImpl, markerPaths, homes, now, timeoutMs: options.timeoutMs ?? 3000 })
     // 发现请求返回时控制器可能已经关闭：不要在关闭后写配置/摘要。
     if (session.disposed) return { ok: false, reason: SESSION_BOUNDARY.DISPOSED }
-    if (!result.ok) {
-      error = result.reason
+    if (mode !== previousMode) return { ok: false, reason: 'mode-changed' }
+    // 重查和重启不能把现有队列或合并事务转给另一类客户端。
+    if (result.ok && requested === 'piggy' && !result.target.workOnly) return { ok: false, reason: 'not-piggy' }
+    const changed = result.ok && mode === 'external' && result.target.workOnly !== forwarding()
+    if (!result.ok || (changed && requested !== 'piggy')) {
+      if (forwarding() || mode === 'normal') {
+        endpoint = null
+        target = null
+      }
+      error = changed ? 'target-changed' : result.reason
       if (!BUSY_STATES.has(connection)) connection = mode === 'external' && connection === 'connected' ? 'reconnecting' : 'disconnected'
-      return result
+      return { ok: false, reason: error }
     }
+    if (changed && outbox.status().queued > 0) return { ok: false, reason: 'queue-not-empty' }
     endpoint = { pair: result.pair, work: result.work }
     marker = result.marker
     target = result.target
     error = null
     if (!BUSY_STATES.has(connection)) connection = 'connected'
-    if (config !== null) saveConfig({ ...config, target, lastSummary: result.target.summary ?? config.lastSummary })
+    if (target.workOnly) {
+      lastAt = now()
+      lastSnapshot = null
+    }
+    if (config !== null && (!target.workOnly || !config.target?.workOnly || config.target.pid !== target.pid)) {
+      saveConfig({ ...config, target, lastSummary: target.summary ?? config.lastSummary })
+    }
     return result
   }
 
@@ -149,13 +167,9 @@ export function createExternalController(options) {
   }
 
   async function refreshEndpoints() {
-    if (marker === null) {
-      const detected = await detectDesktop({ fetch: fetchImpl, markerPaths, homes, now, timeoutMs: options.timeoutMs ?? 3000 })
-      if (detected.ok) { endpoint = { pair: detected.pair, work: detected.work }; marker = detected.marker; target = detected.target }
-      return
-    }
+    if (marker === null || forwarding()) return refresh()
     const refreshed = readEndpoints(marker)
-    if (refreshed !== null) endpoint = refreshed
+    if (refreshed?.pair) endpoint = refreshed
   }
 
   const { link, status } = createStatusView({
@@ -231,13 +245,13 @@ export function createExternalController(options) {
   const delivery = createDelivery({
     outbox, workClient, active: () => mode === 'external' && !closed && !session.disposed,
     isLive: () => !closed && !session.disposed,
-    refreshEndpoints: () => { void refreshEndpoints() },
+    refreshEndpoints, forwarding,
     setError: next => { error = next },
   })
   let closed = false
 
   const panel = createExternalPanel({
-    fetch: fetchImpl,
+    fetch: fetchImpl, forwarding, refresh,
     endpoint: () => endpoint,
     status,
     clientId: () => config?.clientId ?? 'dsh-external',
@@ -290,7 +304,7 @@ export function createExternalController(options) {
       delivery.schedule(0)
       return status()
     }
-    if (config !== null && config.pigState !== 'none') {
+    if (config !== null && (config.pigState !== 'none' || config.target?.workOnly === true)) {
       await applyMode('external')
       connection = restoredConnection()
       await refresh().catch(() => {})
@@ -321,9 +335,11 @@ export function createExternalController(options) {
     // 目标合并事务未到终态时，源端和目标端都不接受新的 prepare。
     if (pendingMergeConfig(config)) return { ok: false, reason: 'busy' }
     if (!['activity', 'pomodoro', 'fishing'].includes(target)) return { ok: false, reason: 'unknown-target' }
+    if (forwarding()) return { ok: false, reason: 'work-only' }
     if (side === 'source') return prepareSource(target)
     const detected = await refresh()
     if (!detected.ok) return { ok: false, reason: detected.reason }
+    if (detected.target.workOnly) return { ok: false, reason: 'work-only' }
     try {
       const response = await client.prepare({ clientId: config?.clientId ?? randomUUID(), requestId: randomUUID(), target })
       if (response.status !== 200 || response.json === null) return { ok: false, reason: response.status === 401 ? 'unauthorized' : 'desktop-busy' }

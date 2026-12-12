@@ -149,13 +149,15 @@ export function registerManagementRoutes(webServer, controller, cloudSettings = 
   })
   register('exact', '/dsh-piggy/external/recheck', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method' })
-    return sendJson(res, 200, { ...(await controller.refresh()), status: controller.status() })
+    // 发现结果还包含本机路径和 Bearer 令牌，浏览器只需要状态。
+    const { ok, reason } = await controller.refresh()
+    return sendJson(res, 200, { ok, reason, status: controller.status() })
   })
   register('exact', '/dsh-piggy/external/connect', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, reason: 'method' })
     const body = await readJson(req)
     if (body === null) return sendJson(res, 415, { ok: false, reason: 'json-required' })
-    const mode = body.mode === 'merge' ? 'merge' : 'connect'
+    const mode = ['merge', 'piggy'].includes(body.mode) ? body.mode : 'connect'
     sendJson(res, 200, await controller.connect(mode))
   })
   register('exact', '/dsh-piggy/external/disconnect', async (req, res) => {

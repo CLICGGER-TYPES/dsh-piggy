@@ -78,7 +78,7 @@ export function renderWithdraw(dialog, state, handlers) {
   }
   if (state.withdrawDiscard === true) {
     heading(dialog, '还有 ' + (status?.queued ?? 0) + ' 条工作没送到')
-    note(dialog, '现在切回，这 ' + (status?.queued ?? 0) + ' 条会留在 outbox，不会再喂给桌面猪。')
+    note(dialog, '丢弃后，这些工作不会再送给桌面猪。')
     actions(dialog, [
       { key: 'discard-cancel', label: '取消', onPick: handlers.close },
       { key: 'discard-wait', label: '等待送达', onPick: handlers.waitDeliver },
@@ -87,9 +87,14 @@ export function renderWithdraw(dialog, state, handlers) {
     return
   }
   heading(dialog, '切回内嵌猪？')
-  note(dialog, '桌面猪会留在桌面，DSH 的工作和面板不再投给它。')
-  note(dialog, '内嵌猪从暂存时接着养：暂存期间不饿、不病、不长大。')
-  if ((status?.queued ?? 0) > 0) note(dialog, '还有 ' + status.queued + ' 条工作没送到；切回前会让你确认。', true)
+  if (status?.workOnly) {
+    note(dialog, 'DSH 将停止向 piggy 转发工作事件。')
+    if (status.pigState === 'paused') note(dialog, '内嵌猪从暂存时接着养。')
+  } else {
+    note(dialog, '桌面猪会留在桌面，DSH 的工作和面板不再投给它。')
+    note(dialog, '内嵌猪从暂存时接着养：暂存期间不饿、不病、不长大。')
+  }
+  if (!status?.workOnly && (status?.queued ?? 0) > 0) note(dialog, '还有 ' + status.queued + ' 条工作没送到；切回前会让你确认。', true)
   actions(dialog, [
     { key: 'withdraw-cancel', label: '取消', onPick: handlers.close },
     { key: 'withdraw-go', label: '切回', primary: true, onPick: () => handlers.withdrawNow(false), disabled: state.busy === true },

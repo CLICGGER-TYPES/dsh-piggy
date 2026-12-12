@@ -11,7 +11,8 @@ import { str } from './values.js'
 
 export async function runWithdraw(session, hooks, discard, confirmChanged) {
   const queued = session.status?.queued ?? 0
-  if (!discard && !confirmChanged && queued > 0) {
+  // 原生桌宠重连后可能刚刚清空队列，先由宿主用当前队列判断能否切回。
+  if (!session.status?.workOnly && !discard && !confirmChanged && queued > 0) {
     session.withdrawDiscard = true
     hooks.repaint()
     return
@@ -23,7 +24,12 @@ export async function runWithdraw(session, hooks, discard, confirmChanged) {
     const result = await disconnect({ discardQueue: discard === true, confirmChanged: confirmChanged === true })
     if (!result.ok) {
       const code = result.error?.code ?? 'network'
-      if (code === 'queue-not-empty') { session.withdrawDiscard = true; session.error = ''; return }
+      if (code === 'queue-not-empty') {
+        if (session.status && Number.isSafeInteger(result.data?.queued)) session.status.queued = result.data.queued
+        session.withdrawDiscard = true
+        session.error = ''
+        return
+      }
       if (code === 'state-changed') { session.withdrawChanged = true; session.error = ''; session.step = 'withdrawChanged'; return }
       session.error = code
       return

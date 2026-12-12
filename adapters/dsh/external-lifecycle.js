@@ -96,11 +96,13 @@ export function createLifecycle(ctx) {
   async function connect(connectMode = 'connect') {
     const problem = sessionProblem()
     if (problem !== null) return { ok: false, reason: problem }
+    if (pendingMergeConfig(ctx.getConfig()) || ctx.getPreview() !== null) return { ok: false, reason: 'busy' }
     if (connectMode === 'merge') {
       const config = ctx.getConfig()
       if (ctx.getMode() === 'external' && config?.pigState === 'merged') return { ok: false, reason: 'already-merged' }
       const detected = await ctx.refresh()
       if (!detected.ok) return { ok: false, reason: detected.reason, target: null }
+      if (detected.target.workOnly) return { ok: false, reason: 'work-only' }
       const latest = ctx.getConfig()
       const sourceAt = latest?.pigState === 'paused' && Number.isFinite(latest.suspendedAt) ? latest.suspendedAt : now()
       const sourceState = readStateFile(statePath, sourceAt).state
@@ -117,13 +119,13 @@ export function createLifecycle(ctx) {
       }
     }
     const config = ctx.getConfig()
-    if (ctx.getMode() === 'external' && config?.pigState === 'paused') {
-      await ctx.refresh()
-      return { ok: true, ...ctx.status() }
-    }
     if (ctx.getMode() === 'external' && config?.pigState === 'merged') return { ok: false, reason: 'already-merged' }
-    const detected = await ctx.refresh()
+    const detected = await ctx.refresh(connectMode)
     if (!detected.ok) return { ok: false, reason: detected.reason }
+    if (ctx.getMode() === 'external') {
+      ctx.scheduleDelivery(0)
+      return ctx.status()
+    }
     const runtime = ctx.embedded().ensure()
     let frozen = null
     await runtime.exclusive(async () => { frozen = runtime.snapshotForWrite(sessionOf(runtime)); return null })
@@ -166,6 +168,7 @@ export function createLifecycle(ctx) {
     }
     const detected = await ctx.refresh()
     if (!detected.ok) return { ok: false, reason: detected.reason }
+    if (detected.target.workOnly) return { ok: false, reason: 'work-only' }
     const previousMode = ctx.getMode() === 'external' && config?.pigState === 'paused' ? 'paused' : 'embedded'
     const previousSuspendedAt = previousMode === 'paused' ? config?.suspendedAt ?? now() : null
     const frozen = /** @type {any} */ (await ctx.freezeSource())

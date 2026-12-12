@@ -26,6 +26,7 @@ import { renderOwnerPigSettings } from '../owner-pigs.js'
 import { renderCloudSaveSettings } from './cloud-save.js'
 import { renderOwnerCloudSaveSettings } from '../owner-cloud-save.js'
 import { renderOwnerNetworkSettings } from '../owner-network.js'
+import { renderPiggyTransition } from '../piggy-transition.js'
 import { renderExternalPetSettings } from '../external-pet.js'
 import { renderExternalDesktopSettings } from '../external-desktop.js'
 
@@ -58,7 +59,19 @@ function segmented({ box }, attr, options, current, onPick) {
   box.appendChild(row)
 }
 
+/** 新装 DSH 还没有小猪，纸盒页也要能直接切换。 */
+export function renderPiggyGuide(ui) {
+  renderPiggyTransition(ui, section, desktopShell() !== null || stageShell() !== null)
+}
+
 export function renderSettingsTab(ui) {
+  renderPiggyGuide(ui)
+  // 仅转发事件时没有远端游戏面板，也没有可以操作的本地存档。
+  if (ui.view.link?.workOnly) {
+    renderExternalPetSettings(ui, section)
+    return
+  }
+
   // 更新：从主菜单收进设置（G 批次）。有新正式版时带红点，点进去还是原来的更新面板。
   const notice = ui.updateNotice
   const fresh = notice?.unread === true && notice.latest !== null

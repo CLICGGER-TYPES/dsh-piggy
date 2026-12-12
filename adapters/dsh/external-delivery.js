@@ -12,6 +12,7 @@ export function createDelivery(ctx) {
   let timer = null
   let delay = 1000
   let closed = false
+  let sending = false
 
   /** 会话还在、模式还在、控制器还没关：才允许改队列或报错误。 */
   function live() {
@@ -27,15 +28,17 @@ export function createDelivery(ctx) {
   }
 
   async function deliver() {
-    if (!live()) return
+    if (sending || !live()) return
     const state = ctx.outbox.status()
     if (state.paused || state.queued === 0) return
     const head = ctx.outbox.head()
     if (head === null) return
+    sending = true
     try {
       let response = await ctx.workClient.post(head)
       if (response.status === 401) {
-        ctx.refreshEndpoints()
+        await ctx.refreshEndpoints()
+        if (!live()) return
         response = await ctx.workClient.post(head)
       }
       // 投递返回时控制器可能已经 close：这时不能 shift/清错误，事件留给下一个
@@ -52,7 +55,7 @@ export function createDelivery(ctx) {
       if (response.status === 401) { ctx.setError('token-expired'); schedule(30_000); return }
       if (response.status === 404 || response.status === 410) {
         ctx.setError('endpoint-gone')
-        ctx.refreshEndpoints()
+        await ctx.refreshEndpoints()
         delay = Math.min(delay * 2, 30_000)
         schedule(delay)
         return
@@ -63,9 +66,14 @@ export function createDelivery(ctx) {
       delay = Math.min(delay * 2, 60_000)
       schedule(delay)
     } catch {
+      if (!live()) return
       ctx.setError('disconnected')
+      // 没有打开 DSH 面板时也要能在原生桌宠重启后找回工作接口。
+      if (ctx.forwarding()) await ctx.refreshEndpoints().catch(() => {})
       delay = Math.min(delay * 2, 60_000)
       schedule(delay)
+    } finally {
+      sending = false
     }
   }
 

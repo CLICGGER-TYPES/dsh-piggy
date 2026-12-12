@@ -71,6 +71,17 @@ export function renderExternalCard(ui, section, state, handlers) {
     ])
     return
   }
+  if (status.workOnly) {
+    if (status.mode === 'internal') {
+      statusLine(box, '找到本机 piggy，可联动工作事件', 'ok')
+      cardActions(box, [{ key: 'connect', label: '一键联动本机 piggy', primary: true, onPick: handlers.linkPiggy, disabled: busy, wide: true }])
+    } else {
+      const queued = ui.view.link?.queued ?? status.queued
+      statusLine(box, '工作事件排队 ' + queued + ' 条', 'ok')
+      cardActions(box, [{ key: 'withdraw', label: '切回内嵌猪', onPick: handlers.withdraw, disabled: busy, wide: true }])
+    }
+    return
+  }
   // 连接前（内嵌模式）才需要「找到桌面版/开了联动」这两步。
   // 已经连过的外部模式只看 connection/pigState：持久化的 target 摘要在桌面没开时
   // 仍然存在，不能拿它判断「桌面版在运行」，否则 DSH 重启后会被画成「没开联动」。

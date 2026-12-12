@@ -10,21 +10,11 @@ import { recheck } from './external-api.js'
 import { button, el } from './dom.js'
 import { DEV_TAB } from './constants.js'
 import { linkLabel, linkNote } from './external-rules.js'
-import { isObj, num, str } from './values.js'
+import { normalizeLink } from './external-snapshot.js'
 
 /** 从快照里读连接信息；旧宿主没有就返回 null。 */
 export function externalLinkOf(view) {
-  const raw = isObj(view) ? view.link : null
-  if (!isObj(raw)) return null
-  const state = str(raw.state, '')
-  if (!['connecting', 'connected', 'reconnecting', 'disconnected', 'merging'].includes(state)) return null
-  return {
-    state,
-    lastAt: num(raw.lastAt, 0),
-    queued: num(raw.queued, 0),
-    merged: raw.merged === true,
-    dead: raw.dead === true,
-  }
+  return normalizeLink(view?.link)
 }
 
 /** 是否处于外部桌宠模式（不管连没连上）。 */
@@ -47,6 +37,7 @@ export function externalActionsBlocked(view) {
 /** 断线时给用户的解释：只说没执行，不说「已送达」。 */
 export function externalBlockedMessage(view) {
   const link = externalLinkOf(view)
+  if (link?.workOnly) return '请在 piggy 中照顾小猪'
   if (link !== null && link.state === 'merging') return '正在合并，先等桌面版处理完'
   return '桌宠没开，动作没有执行；工作事件已排队。打开桌面版后再试。'
 }
