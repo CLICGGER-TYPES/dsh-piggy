@@ -32,7 +32,7 @@
 | 动森语配音 | 无 | 支持 |
 | 后台 GPU 占用 | 随窗口和渲染负载变化 | 3D 窗口失焦后降帧，实测整卡平均占用 **0.00%**（RTX 4060 Laptop，约 5 秒采样） |
 
-1. 在运行 DeepSeek Harness 的电脑上[下载安装并启动 `piggy`](https://github.com/CLICGGER-TYPES/piggy)，开启本机工作事件接收。
+1. 在运行 DeepSeek Harness 的电脑上[从 GitHub Releases 下载 `piggy v0.1.0`](https://github.com/CLICGGER-TYPES/piggy/releases/tag/v0.1.0)（国内用户可走[夸克网盘直链](https://pan.quark.cn/s/2c97245679ad)），解压启动并保持本机工作事件接收开启。
 2. 打开 DSH 里的小猪，进入 **设置 → 一键联动本机 piggy**，或在「外部桌宠」中检测并连接。首次使用可直接在纸盒页点联动，无需拆盒。看到「已联动」后，DSH 会自动把工作事件转发给桌面小猪。已有的内嵌猪暂存，存档不合并，可在设置中切回。
 3. 已在用 `agy-piggy`、`opencode-piggy` 等 CLI 适配器的用户无需改代码。新版原生复用同一套 [`piggy-work-events` 协议](docs/guides/agent-adapters.md)，通过 `GET /health` 查询能力，单条投递用 `POST /events`，支持批量的接收端还提供 `POST /events/batch`。
 
