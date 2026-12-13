@@ -20,6 +20,8 @@ export const session = {
   error: '',
   busy: false,
   loading: false,
+  linking: false,
+  linkError: '',
   mode: 'connect',
   blockers: [],
   terminate: null,
@@ -40,6 +42,7 @@ const TAB_FOR_KIND = { work: 'work', study: 'study', interest: 'study', trip: 't
 
 export const handler = {
   recheck: () => runRecheck(),
+  linkPiggy: () => linkPiggy(),
   connect: () => openWizard('detect'),
   manage: () => openManageStep(),
   withdraw: () => openStep('withdraw'),
@@ -84,12 +87,37 @@ const hooks = {
   render: () => session.ui?.renderContent?.(),
 }
 
+/** 宿主在同一次连接请求里验证目标并暂存内嵌猪，避免先检测再连接时换了客户端。 */
+async function linkPiggy() {
+  if (session.busy || session.loading) return
+  session.busy = true
+  session.linking = true
+  session.linkError = ''
+  hooks.render()
+  try {
+    const result = await connect('piggy')
+    const status = result.page.status
+    if (!result.ok || !status?.workOnly || status.mode !== 'external' || status.connection !== 'connected') {
+      session.linkError = result.error?.code ?? 'disconnected'
+      return
+    }
+    session.status = status
+    session.lastLoad = Date.now()
+    await session.ui?.refresh?.()
+  } finally {
+    session.linking = false
+    session.busy = false
+    hooks.render()
+  }
+}
+
 /** 卡片上的「重新检测」：只读发现文件，不改存档。 */
 async function runRecheck() {
   session.busy = true
   session.error = ''
   repaint()
   try {
+    session.linkError = ''
     const result = await recheck()
     session.status = result.status
     session.lastLoad = Date.now()

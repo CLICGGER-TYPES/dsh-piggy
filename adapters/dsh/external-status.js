@@ -55,6 +55,9 @@ export function createStatusView({ statePath, now, outbox, state }) {
     const { mode, connection, target, error, config, configCorrupt, preview, lastAt } = current
     const snapshot = current.lastSnapshot
     const queue = outbox.status()
+    const workOnly = (target ?? config?.target)?.workOnly === true
+    const canMerge = !workOnly && (mode === 'normal' || config?.pigState === 'paused')
+    const canAct = !workOnly && mode === 'external' && connection === 'connected'
     const localSummary = config?.localSummary ?? (mode === 'normal' ? snapshotsSummary() : null)
     const desktop = target === null ? { found: false, running: true, enabled: false, reason: error ?? '', appVersion: '', gameVersion: '', stateVersion: 0, mergeRulesVersion: 0, pid: 0 } : {
       found: true, running: true, enabled: true, reason: error ?? '',
@@ -64,6 +67,7 @@ export function createStatusView({ statePath, now, outbox, state }) {
     return {
       ok: true,
       mode: mode === 'normal' ? 'embedded' : 'external',
+      workOnly,
       pigState: config?.pigState ?? 'none',
       connection: mode === 'normal' ? 'embedded' : connection,
       clientId: config?.clientId ?? null,
@@ -80,16 +84,16 @@ export function createStatusView({ statePath, now, outbox, state }) {
       mergeId: config?.mergeId ?? preview?.mergeId ?? null,
       can: {
         connect: mode === 'normal',
-        merge: mode === 'normal' || config?.pigState === 'paused',
+        merge: canMerge,
         rollback: config?.pigState === 'merged',
         restoreEmbedded: config?.pigState === 'merged',
-        act: mode === 'external' && connection === 'connected',
+        act: canAct,
       },
       merged: config?.pigState === 'merged',
-      canMerge: mode === 'normal' || config?.pigState === 'paused',
+      canMerge,
       canRollback: config?.pigState === 'merged',
       canRecoverInternal: config?.pigState === 'merged',
-      canAct: mode === 'external' && connection === 'connected',
+      canAct,
       configCorrupt,
       retirementPending: config?.retirementPending === true,
     }

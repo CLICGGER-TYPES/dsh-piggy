@@ -1,5 +1,11 @@
 # 接入其他 agent 框架
 
+## 统一协议与桌面客户端
+
+`dsh-piggy` 是统一工作事件协议 **`piggy-work-events` 的权威来源**，维护协议实现、接口测试与 DeepSeek Harness 事件转发。桌面用户请使用主力原生客户端 **[CLICGGER-TYPES/piggy](https://github.com/CLICGGER-TYPES/piggy)**。它沿用同一协议，`agy-piggy`、`opencode-piggy` 等适配器可直接复用。
+
+在 DSH 小猪的「设置」中点「一键联动本机 piggy」。DSH 从 `$DSH_HOME/dsh-piggy/desktop-app.json` 读取 `external.workEndpointDir`，校验 `endpoint.json` 的进程、角色与令牌，再请求 `GET /health`。原生客户端可标明 `client: "piggy"`，只接收工作事件，无需 Electron 的 `/pair/info`。内嵌猪暂存，照顾小猪请在新版操作。旧版 Electron 的面板控制和存档合并仍需独立配对。
+
 游戏运行时负责存档、工作事件去重、原有规则和状态通知。框架适配器只负责订阅真实工作、转换事件，以及必要的排队和重试。DSH 的入口位于 `adapters/dsh/`，根目录 `index.js` 保留原包的导出和安装方式。
 
 ## 两种接入方式
@@ -29,7 +35,7 @@ game.acceptWorkEvent({
 
 ### 独立进程
 
-默认不开端口。桌面源码使用 `--work-events` 启用接收接口：
+本仓库的旧版 Electron 默认不开端口。桌面源码使用 `--work-events` 启用接收接口：
 
 ```sh
 cd apps/desktop
@@ -47,6 +53,9 @@ npx electron . --work-events
 |---|---|
 | `GET /health` | 查询协议版本、事件类型、去重窗口和确认语义 |
 | `POST /events` | 提交一个工作事件，正文为 JSON |
+| `POST /events/batch` | 批量投递，单批上限以 `/health` 返回的 `batchLimit` 为准（例如 256） |
+
+批量请求的 JSON 正文为 `{"version":1,"events":[…]}`，每项与单条事件格式相同。按原顺序检查响应中的 `results`，单项失败时只重试可重试的事件。接收端未声明批量能力时使用 `POST /events`。DSH 转发器按队列顺序逐条投递，兼容只提供单条接口的旧版。
 
 只有工作事件接口向外开放，照顾、调试、存档和扩展管理路由不向外转发。带浏览器 Origin 的请求被拒绝。
 
@@ -74,7 +83,7 @@ node runtime/serve.mjs --work-events --state-path=/absolute/path/to/state.json -
 
 ### 确认与重试
 
-成功返回 `200`，正文包含 `ok: true`、`status` 和 `disposition`：
+单条投递成功时返回 HTTP 200 和 `ok: true`。原生 `piggy` 返回事件 `id`，用 `accepted: true` 表示首次提交、`duplicate: true` 表示已收过。旧版运行时用 `status` 和 `disposition` 表示结果。
 
 - `status: "applied"`：已按原规则处理并提交；不代表一定发放奖励，例如原有每日上限仍生效。
 - `disposition: "ignored"`：没有小猪或小猪已死亡，已提交收据，`status` 仍为 `"applied"`。

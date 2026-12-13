@@ -11,12 +11,36 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/CLICGGER-TYPES/dsh-piggy" alt="license"></a>
 </p>
 
-<p align="center"><img src="docs/screenshots/readme-panel-home.png" width="380" alt="小猪与主菜单"></p>
+## [新版桌宠已迁至 CLICGGER-TYPES/piggy →](https://github.com/CLICGGER-TYPES/piggy)
 
-养一只会长大、上学、打工、旅行，也会跟你搭话的小猪。QQ 宠物式的单机养成，动森 NookPhone 风格的界面；同一份代码提供两种形态：住在 DeepSeek Harness 网页里的 DSH 插件，和独立的桌面版。
+> [!IMPORTANT]
+> **UI 与功能冻结公告**　所有新玩法、新界面、3D「我的家园」、联机聊天与动森语配音已全部迁移至新一代 Rust 原生桌面端 **[CLICGGER-TYPES/piggy](https://github.com/CLICGGER-TYPES/piggy)**。
+>
+> 本仓库 `dsh-piggy` 已冻结后续前端和玩法版本。今后只维护 DeepSeek Harness 工作事件转发、一键联动、统一工作事件协议 `piggy-work-events` 的源头实现与接口测试。
 
-> **桌面版正在用 Rust 重构**  
-> 现有桌面版仍是 Electron。后续桌面客户端将改用 Rust 重写（GPUI + Bevy），代码放在独立仓库 [CLICGGER-TYPES/piggy](https://github.com/CLICGGER-TYPES/piggy)，采用 MIT 许可。新客户端尚在开发中；在它完成前，本仓库继续维护 DSH 插件和现有 Electron 桌面版。
+| [3D「我的家园」 · 阳光玻璃屋](https://github.com/CLICGGER-TYPES/piggy) | [联机聊天 · 邀朋友来做客](https://github.com/CLICGGER-TYPES/piggy) |
+|:---:|:---:|
+| [![小猪站在玻璃屋的地毯上，身后是鱼缸和绿植](docs/screenshots/piggy-next-home.png)](https://github.com/CLICGGER-TYPES/piggy) | [![两只小猪在同一间小屋里聊天，头顶同步显示对话气泡](docs/screenshots/piggy-next-multiplayer.png)](https://github.com/CLICGGER-TYPES/piggy) |
+
+## 版本对比与切换指南
+
+| | `dsh-piggy` · 冻结维护 | [**`piggy` · 主力新版**](https://github.com/CLICGGER-TYPES/piggy) |
+|---|---|---|
+| 客户端与性能 | Electron 旧版 + DSH 转发器，界面由 Chromium 渲染 | Rust 原生桌面端，GPUI 显示日常面板，按需启动 Bevy 3D |
+| 3D「我的家园」 | 无 | 装修小屋、邀请好友来访 |
+| 联机聊天 | 局域网同屏、表情互动 | 房间聊天、头顶气泡 |
+| 动森语配音 | 无 | 支持 |
+| 后台 GPU 占用 | 随窗口和渲染负载变化 | 3D 窗口失焦后降帧，实测整卡平均占用 **0.00%**（RTX 4060 Laptop，约 5 秒采样） |
+
+1. 在运行 DeepSeek Harness 的电脑上[从 GitHub Releases 下载 `piggy v0.1.0`](https://github.com/CLICGGER-TYPES/piggy/releases/tag/v0.1.0)（国内用户可走[夸克网盘直链](https://pan.quark.cn/s/2c97245679ad)），解压启动并保持本机工作事件接收开启。
+2. 打开 DSH 里的小猪，进入 **设置 → 一键联动本机 piggy**，或在「外部桌宠」中检测并连接。首次使用可直接在纸盒页点联动，无需拆盒。看到「已联动」后，DSH 会自动把工作事件转发给桌面小猪。已有的内嵌猪暂存，存档不合并，可在设置中切回。
+3. 已在用 `agy-piggy`、`opencode-piggy` 等 CLI 适配器的用户无需改代码。新版原生复用同一套 [`piggy-work-events` 协议](docs/guides/agent-adapters.md)，通过 `GET /health` 查询能力，单条投递用 `POST /events`，支持批量的接收端还提供 `POST /events/batch`。
+
+## 旧版 dsh-piggy
+
+<p align="center"><img src="docs/screenshots/readme-panel-home.png" width="380" alt="旧版小猪与主菜单"></p>
+
+下文介绍本仓库保留的 DSH 插件与 Electron 桌面版。小猪会长大、上学、打工、旅行，也会跟你搭话。
 
 鼠标就能完成全部玩法。忙的时候，它会用背包里的东西照顾自己。游戏不注册模型工具，也不向对话注入宠物状态，照顾小猪不消耗模型 token。
 
@@ -54,7 +78,7 @@ dsh plugin --profile web add dsh-piggy
 
 > 不带版本号安装 npm `latest`。想固定版本请显式指定，例如 `dsh-piggy@0.37.2`；npm 标签和 GitHub Release 可能不同步，以发布页为准。
 
-### 桌面版
+### 旧版 Electron 桌面客户端
 
 从 [Releases](https://github.com/CLICGGER-TYPES/dsh-piggy/releases) 下载：
 
@@ -130,7 +154,7 @@ npm run typecheck
 
 最近更新：2026-11-26。
 
-欢迎画猪、报问题或贡献代码。当前立绘只有一套无描边平涂画风，原有形象与制作要求见[小猪画风](docs/art/pig-style.md)。可以先开 Issue 交流，也欢迎 Fork 项目，养一只符合自己喜好的猪。想加玩法、想画猪、想报 bug 都欢迎：到 [Issues](https://github.com/CLICGGER-TYPES/dsh-piggy/issues) 说一声，或直接提 [Pull Request](https://github.com/CLICGGER-TYPES/dsh-piggy/pulls)。合并进来的贡献会记在这张表里。
+欢迎画猪、报问题或贡献代码。当前立绘只有一套无描边平涂画风，原有形象与制作要求见[小猪画风](docs/art/pig-style.md)。可以先开 Issue 交流，也欢迎 Fork 项目，养一只符合自己喜好的猪。新玩法和界面建议请到 [piggy](https://github.com/CLICGGER-TYPES/piggy)。反馈 DSH 联动与工作事件问题，请到 [Issues](https://github.com/CLICGGER-TYPES/dsh-piggy/issues) 说一声，或直接提 [Pull Request](https://github.com/CLICGGER-TYPES/dsh-piggy/pulls)。合并进来的贡献会记在这张表里。
 
 ## 致谢与许可
 

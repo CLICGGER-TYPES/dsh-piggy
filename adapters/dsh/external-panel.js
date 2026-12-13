@@ -101,6 +101,11 @@ export function createExternalPanel(options) {
   return {
     link,
     async state() {
+      if (options.forwarding?.()) {
+        // 没有面板接口。沿用面板轮询探活，让重新启动的 piggy 可以更换端口和令牌。
+        const result = await options.refresh()
+        return { ok: result.ok, reason: result.reason, pig: null, link: { ...link(), workOnly: true } }
+      }
       try {
         const response = await withPair(() => client.state())
         if (response.status !== 200 || response.json === null) return failed(response.status === 401 ? 'unauthorized' : 'desktop-busy')
@@ -116,6 +121,7 @@ export function createExternalPanel(options) {
       } catch { return failed('disconnected') }
     },
     async act(body) {
+      if (options.forwarding?.()) return { ok: false, reason: 'work-only', link: { ...link(), workOnly: true } }
       if (!PAIR_ACTION_SET.has(String(body?.action ?? ''))) return { ...(last() ?? { ok: false }), ok: false, reason: 'action-not-allowed', link: link() }
       const requestId = typeof body?.requestId === 'string' && body.requestId !== '' ? body.requestId : randomUUID()
       const payload = { ...body, clientId: options.clientId(), requestId }
@@ -143,6 +149,7 @@ export function createExternalPanel(options) {
       if (!PAIR_COMMAND_SET.has(verb)) {
         return { ok: true, kind: 'success', text: renderAbout('pig') }
       }
+      if (options.forwarding?.()) return { ok: false, kind: 'error', text: '已启用工作事件转发，请在 piggy 中查看和照顾小猪。' }
       if (verb === 'status' && link().state !== 'connected') {
         return { ok: true, kind: 'success', text: `${textForLast(last())}\n（桌面版没连上，显示的是最后一次快照；工作事件在排队）` }
       }

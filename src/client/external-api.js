@@ -141,6 +141,7 @@ export function normalizeStatus(raw) {
     ok: body.ok !== false,
     mode: external ? 'external' : 'internal',
     pigState,
+    workOnly: source.workOnly === true,
     connection,
     merged: source.merged === true || pigState === 'merged' || pigState === 'rolling-back' || pigState === 'merge-unknown',
     desktop,
@@ -164,7 +165,8 @@ export function normalizeStatus(raw) {
 /** /external/connect 的两种返回：合并选择页数据，或连接后的 status。 */
 export function normalizeConnectResult(raw) {
   const body = obj(raw)
-  const hasPage = Object.keys(obj(body.source)).length > 0 || arr(body.blockers).length > 0
+  // 连接成功的完整状态也有 source，仅合并选择页需要提取两边的摘要。
+  const hasPage = body.mode !== 'external' && (Object.keys(obj(body.source)).length > 0 || arr(body.blockers).length > 0)
   return {
     ok: body.ok !== false,
     page: hasPage,
@@ -325,11 +327,13 @@ export async function recheck() {
 }
 
 /**
- * 开始连接；mode=connect 真正连接，mode=merge 只返回两猪选择页数据。
+ * 开始连接；mode=piggy 只连工作接口，mode=merge 只返回两猪选择页数据。
  * @returns {Promise<any>} normalizeConnectResult
  */
 export async function connect(mode) {
-  const result = await call(EXTERNAL_URL.connect, 'POST', { mode: mode === 'merge' ? 'merge' : 'connect' }, 20000)
+  // 暂存前要等已开始的在线目录请求收尾（两次 10 秒超时和退避），给探活留出时间。
+  const body = { mode: ['merge', 'piggy'].includes(mode) ? mode : 'connect' }
+  const result = await call(EXTERNAL_URL.connect, 'POST', body, mode === 'piggy' ? 30000 : 20000)
   return { ...result, page: normalizeConnectResult(result.data ?? {}) }
 }
 

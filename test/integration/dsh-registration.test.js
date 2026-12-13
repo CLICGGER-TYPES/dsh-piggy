@@ -9,7 +9,8 @@
  * 关闭时全部撤掉。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -64,8 +65,9 @@ function boot(options = {}) {
   }
   const disposers = []
   let pendingWebServer = null
+  const events = {}
   const ctx = {
-    on() {},
+    on(name, callback) { events[name] = callback },
     effect(fn) { const dispose = fn(); disposers.push(dispose); return () => dispose?.() },
     inject(deps, fn) {
       if (deps.includes('webServer')) {
@@ -87,7 +89,7 @@ function boot(options = {}) {
     for (const dispose of disposers) dispose?.()
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }
-  return { dir, statePath, routes, releaseWebServer, cleanup }
+  return { dir, statePath, routes, releaseWebServer, cleanup, events }
 }
 
 function restore(name, value) {
@@ -268,4 +270,101 @@ test('关闭时把三组路由全部撤掉，不留半套', async () => {
   await settle()
   try { assert.ok(app.routes.length > 0) } finally { app.cleanup() }
   assert.deepEqual(app.routes, [], '关闭后 webServer 上不该留任何 piggy 路由')
+})
+
+test('一键联动只向原生工作接口投递，轮换令牌、重连和切回不改变暂存猪', async t => {
+  const app = boot()
+  t.after(app.cleanup)
+  await settle()
+  const { routes, dir, events } = app
+  const directory = join(dir, 'work-endpoint')
+  const markerFile = join(dir, 'dsh-piggy', 'desktop-app.json')
+  mkdirSync(directory)
+  mkdirSync(join(dir, 'dsh-piggy'), { recursive: true })
+  const marker = { version: 1, pid: process.pid, client: 'piggy', external: { enabled: true, workEndpointDir: directory } }
+  const received = []
+  const paths = []
+  let native = false
+  let token = 'a'.repeat(64)
+  const server = createServer(async (req, res) => {
+    paths.push(req.url)
+    res.setHeader('content-type', 'application/json')
+    if (req.headers.authorization !== 'Bearer ' + token) { res.writeHead(401); res.end('{}'); return }
+    if (req.url === '/health' && req.method === 'GET') {
+      res.end(JSON.stringify({ ok: true, client: native ? 'piggy' : undefined, version: 1, role: 'piggy-work-events', batchLimit: 256 }))
+      return
+    }
+    if (req.url === '/pair/info' && !native) {
+      res.end(JSON.stringify({ ok: true, role: 'piggy-pair' }))
+      return
+    }
+    if (req.url === '/events' && req.method === 'POST') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      received.push(JSON.parse(body))
+      res.end(JSON.stringify({ ok: true, status: 'applied' }))
+      return
+    }
+    res.writeHead(404); res.end('{}')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  function publish() {
+    writeFileSync(join(directory, 'endpoint.json'), JSON.stringify({
+      version: 1, role: 'piggy-work-events', pid: process.pid, token, port: server.address().port,
+    }))
+    writeFileSync(markerFile, JSON.stringify(marker))
+  }
+  publish()
+  const post = async (name, body = {}) => (await call(routes, '/dsh-piggy/external/' + name, 'POST', body)).json
+  const state = async () => (await call(routes, '/dsh-piggy/state')).json
+  const before = await state()
+  // 即使旧版正在运行，点新版按钮也不能把内嵌猪交给它。
+  writeFileSync(markerFile, JSON.stringify({ ...marker, appVersion: '1', gameVersion: '1', stateVersion: 15,
+    client: undefined, userData: dir, external: { ...marker.external, pair: true } }))
+  writeFileSync(join(directory, 'pair.json'), JSON.stringify({
+    version: 1, role: 'piggy-pair', pid: process.pid, token, port: server.address().port,
+  }))
+  assert.equal((await post('connect', { mode: 'piggy' })).reason, 'not-piggy')
+  assertHas(routes, EMBEDDED_ONLY, '旧版不能冒充新版')
+  assert.equal((await state()).pig.name, before.pig.name)
+  native = true
+  paths.length = 0
+  const linked = await post('connect', { mode: 'piggy' })
+  assert.equal(linked.ok, true)
+  assert.equal(linked.workOnly, true)
+  assert.equal(linked.connection, 'connected')
+  assert.equal(linked.can.act, false)
+  assert.equal(linked.can.merge, false)
+  assertUnique(routes)
+  assertMissing(routes, EMBEDDED_ONLY, '仅工作转发')
+  const paused = readFileSync(app.statePath)
+  const checked = await post('recheck')
+  assert.equal(checked.status.workOnly, true)
+  assert.ok(!JSON.stringify([linked, checked, readFileSync(configPath(app.statePath), 'utf8')]).includes(token))
+  assert.ok(!JSON.stringify(checked).includes(directory))
+  assert.equal((await state()).link.state, 'connected')
+  assert.equal((await post('connect', { mode: 'merge' })).reason, 'work-only')
+  assert.equal((await post('merge/preview')).reason, 'work-only')
+  assert.equal((await call(routes, '/dsh-piggy/act', 'POST', { action: 'pet' })).json.reason, 'work-only')
+  assert.equal((await state()).link.workOnly, true)
+
+  token = 'b'.repeat(64)
+  publish()
+  events['agent/turn-stopping']()
+  events['tools/result']({}, { isError: true })
+  for (let n = 0; n < 100 && received.length < 2; n++) await settle()
+  assert.deepEqual(received.map(e => [e.source, e.type]), [['dsh', 'turn'], ['dsh', 'toolError']])
+  assert.ok(paths.every(path => path === '/events' || path === '/health'))
+  assert.equal(paths.filter(path => path === '/events').length, 3, '401 后重读令牌并重试队首')
+  marker.external.enabled = false
+  writeFileSync(markerFile, JSON.stringify(marker))
+  assert.notEqual((await state()).link.state, 'connected')
+  marker.external.enabled = true
+  publish()
+  assert.equal((await state()).link.state, 'connected')
+  assert.deepEqual(readFileSync(app.statePath), paused)
+  assert.equal((await post('disconnect')).ok, true)
+  assert.equal((await state()).pig.name, before.pig.name)
+  assertUnique(routes)
 })

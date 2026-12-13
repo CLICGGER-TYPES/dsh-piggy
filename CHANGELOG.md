@@ -5,6 +5,10 @@ All notable changes to `dsh-pig`. Versions follow the plugin's own
 
 ---
 
+## 未发布
+
+- 桌面新功能迁至 [Rust 版 piggy](https://github.com/CLICGGER-TYPES/piggy)。旧版设置提供切换指南，DSH 可一键转发工作事件，保留内嵌存档和原有 Electron 配对流程。
+
 ## [0.37.3-rc.7] — 2026-12-02 · 左轮 0.2.3 与桌面回位/运行时修复
 
 配套桌面外壳 0.6.9-rc.3，存档仍为 v15。

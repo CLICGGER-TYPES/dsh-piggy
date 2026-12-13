@@ -17,7 +17,7 @@ function headersFor(token, contentType) {
 async function request(fetchImpl, { base, token }, path, options = {}) {
   const timeoutMs = options.timeoutMs ?? 10_000
   const response = await fetchImpl(base + path, {
-    method: options.method ?? 'GET',
+    method: options.method ?? 'GET', redirect: 'error',
     headers: { ...headersFor(token, options.contentType), ...(options.headers ?? {}) },
     ...(options.body === undefined ? {} : { body: options.body }),
     signal: AbortSignal.timeout(timeoutMs),
@@ -36,7 +36,7 @@ export function createPairClient(options) {
   const fetchImpl = options.fetch ?? globalThis.fetch
   const pair = () => {
     const endpoint = options.endpoint()
-    if (endpoint?.pair === undefined) throw Object.assign(new Error('pair endpoint missing'), { code: 'disconnected' })
+    if (endpoint?.pair == null) throw Object.assign(new Error('pair endpoint missing'), { code: 'disconnected' })
     return endpoint.pair
   }
   return {

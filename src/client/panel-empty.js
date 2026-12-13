@@ -4,7 +4,7 @@ import { button, el } from './dom.js'
 import { TABS } from './constants.js'
 import { isExternalMode } from './external-link.js'
 import { appHeader } from './tabs/home.js'
-import { renderSettingsTab } from './tabs/settings.js'
+import { renderPiggyGuide, renderSettingsTab } from './tabs/settings.js'
 import { syncPigArt } from './art.js'
 import { syncPigSize } from './pig-size.js'
 import { applyEmojiStyle } from './emoji-style.js'
@@ -24,15 +24,18 @@ export function renderEmptyPanel(ctx) {
               return true
             }
             ctx.host.setAttribute('data-ext-view', '')
+            const forwarding = ctx.view.link?.workOnly && ctx.view.link.state === 'connected'
             var extHead = el('div', 'dp-title')
             extHead.appendChild(el('b', null, '桌面猪'))
-            extHead.appendChild(el('span', null, '没连上'))
+            extHead.appendChild(el('span', null, forwarding ? '已联动 piggy' : '没连上'))
             ctx.content.appendChild(extHead)
             var extBox = el('div', 'dp-set')
             var extBoxHead = el('div', 'dp-set-head')
             extBoxHead.appendChild(el('b', null, '外部桌宠'))
             extBox.appendChild(extBoxHead)
-            extBox.appendChild(el('p', 'dp-dim', '桌面猪没连上，DSH 不会打开内嵌猪；工作事件在排队（' + (ctx.view.link === null ? 0 : ctx.view.link.queued) + ' 条）。在设置里可以重新连接、切回内嵌猪或查看队列。'))
+            extBox.appendChild(el('p', 'dp-dim', forwarding
+              ? 'DSH 正在转发工作事件。请在 piggy 照顾小猪。'
+              : '桌面猪没连上，DSH 不会打开内嵌猪；工作事件在排队（' + (ctx.view.link === null ? 0 : ctx.view.link.queued) + ' 条）。在设置里可以重新连接、切回内嵌猪或查看队列。'))
             ctx.content.appendChild(extBox)
             var extActions = el('div', 'dp-actions')
             var openSettings = button('dp-btn dp-btn-wide', { 'data-external-open-settings': 'true' }, function () { ctx.select('settings') })
@@ -49,6 +52,7 @@ export function renderEmptyPanel(ctx) {
           hatch.appendChild(el('span', null, '拆开纸盒'))
           grid.appendChild(hatch)
           ctx.content.appendChild(grid)
+          renderPiggyGuide(ctx)
           return true
         }
 }
@@ -71,7 +75,8 @@ export function renderUnhatchedPig(ctx) {
             ctx.host.setAttribute('data-faded', 'false')
             ctx.host.setAttribute('data-unhatched', 'false')
             ctx.pokeHint.hidden = true
-            ctx.hudName.textContent = '桌面猪 · 没连上'
+            ctx.hudName.textContent = ctx.view.link?.workOnly && ctx.view.link.state === 'connected'
+              ? '已联动 piggy' : '桌面猪 · 没连上'
             ctx.hudCoins.textContent = ''
             ctx.hudHealth.textContent = ''
             ctx.lastStage = null
