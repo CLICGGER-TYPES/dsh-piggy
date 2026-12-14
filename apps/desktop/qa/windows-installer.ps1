@@ -226,23 +226,20 @@ function Open-GameMenu($Root) {
  [void](Dismiss-MigrationNotice $Root.Current.ProcessId 'native app first open')
 }
 function Quit-Tile([int]$ProcessId) {
- $button=Find-GameButton $ProcessId '退出'
- if ($button) { return $button }
- # Home apps are paginated; the quit tile is on the final page.
- for ($page=8;$page -ge 2;$page--) {
-  $dot=Find-GameButton $ProcessId ('^第 '+$page+' 页$')
-  if ($dot) { Click-Element $dot; return (Wait-Until { Find-GameButton $ProcessId '退出' } 'visible quit tile on final home page' 10) }
- }
- return $null
+ return Home-Tile $ProcessId '退出' 'visible quit tile on home pages'
 }
 function Home-Tile([int]$ProcessId,[string]$Pattern,[string]$Description) {
- $button=Find-GameButton $ProcessId $Pattern
- if ($button) { return $button }
- # Quit-Tile intentionally leaves the panel on its last page. Navigate back
- # with the visible first-page dot before looking for other home apps.
- $firstPage=Wait-Until { Find-GameButton $ProcessId '^第 1 页$' } 'first home-page dot'
- Click-Element $firstPage
- return Wait-Until { Find-GameButton $ProcessId $Pattern } $Description
+ # Page dots are labelled 1..N regardless of the currently selected page.
+ # Visit every visible page in order; never assume a fixed page for settings/Quit.
+ for ($page=1;$page -le 8;$page++) {
+  $button=Find-GameButton $ProcessId $Pattern
+  if ($button) { return $button }
+  $dot=Find-GameButton $ProcessId ('^第 '+$page+' 页$')
+  if (-not $dot) { return $null }
+  Click-Element $dot
+  Start-Sleep -Milliseconds 300
+ }
+ return Find-GameButton $ProcessId $Pattern
 }
 function Close-Game($Process,$Root) {
  $button=Quit-Tile $Process.Id
@@ -290,7 +287,7 @@ function Run-Game([string]$Name,[string]$UserProfile,[int]$Expected,[bool]$Fresh
  Screenshot ($Name+'-menu')
  if($CheckIcons -and $Name -eq 'none'){Check-TrayIcon}
  if ($CheckExternal) {
-  Click-Element (Home-Tile $script:Game.Id '^设置$' 'settings tile after returning to first home page')
+  Click-Element (Wait-Until { Home-Tile $script:Game.Id '^设置$' 'settings tile on home pages' } 'settings tile on home pages')
   $guide=Wait-Until { Find-GameButton $script:Game.Id '^查看迁移说明$' } 'settings migration guide entry'
   Click-Element $guide
   if (-not (Dismiss-MigrationNotice $script:Game.Id ($Name+' settings guide'))) { throw 'Settings migration guide did not open its dialog' }
