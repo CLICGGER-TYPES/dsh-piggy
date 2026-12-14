@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { PIGGY_URL, linkPrompt } from '../../../src/client/piggy-transition.js'
+import { MIGRATION_NOTICE_KEY, PIGGY_QUARK_URL, PIGGY_RELEASES_URL, PIGGY_URL, linkPrompt } from '../../../src/client/piggy-transition.js'
 import { MAX_COPY_CJK, cjkCount } from '../../helpers/copy-budget.js'
-import { SNAPSHOT, contentOf, findByAttr, mount, openPanel, settle } from '../../helpers/bundle.js'
+import { SNAPSHOT, contentOf, findByAttr, hostOf, mount, openPanel, settle } from '../../helpers/bundle.js'
 
 const json = data => ({ ok: true, status: 200, async json() { return data } })
 const entry = dom => findByAttr(contentOf(dom), 'data-piggy-transition', 'true')
 const link = dom => findByAttr(entry(dom), 'data-piggy-link', 'true')
+const migration = dom => findByAttr(hostOf(dom), 'data-external-dialog', 'migration')
+const dismissMigration = dom => findByAttr(migration(dom), 'data-external-action', 'dismiss')?.fire('click')
 
 function checkCopy(card) {
   card.walk(node => assert.ok(cjkCount(node.textContent) <= MAX_COPY_CJK, node.textContent))
@@ -35,6 +37,7 @@ test('DSH 设置一次点击即连接，展示真实状态、可用下载链接�
   })
   openPanel(dom, 'settings')
   await settle()
+  dismissMigration(dom)
   checkCopy(entry(dom))
   assert.equal(PIGGY_URL, 'https://github.com/CLICGGER-TYPES/piggy')
   const guide = findByAttr(entry(dom), 'href', PIGGY_URL)
@@ -55,6 +58,7 @@ test('本机未启动时在卡片内提示并允许重试，提示都在文案�
   })
   openPanel(dom, 'settings')
   await settle()
+  dismissMigration(dom)
   link(dom).fire('click')
   await settle()
   assert.match(entry(dom).allText(), /请先启动本机 piggy/)
@@ -75,6 +79,7 @@ test('旧桌面设置可以复制新版网址，不会把自己连到 DSH', asyn
   const { dom, calls } = await mount({ status: SNAPSHOT, windowExtra: { __dshPiggyShell: { beginDrag() {} } } })
   openPanel(dom, 'settings')
   await settle()
+  dismissMigration(dom)
   checkCopy(entry(dom))
   assert.equal(link(dom), undefined)
   findByAttr(entry(dom), 'data-piggy-copy', 'true').fire('click')
@@ -111,6 +116,7 @@ test('新装 DSH 的纸盒页可直接联动，无需先养一只旧版小猪', 
   })
   openPanel(dom)
   await settle()
+  dismissMigration(dom)
   checkCopy(entry(dom))
   assert.match(entry(dom).allText(), /无需拆盒/)
   assert.equal(link(dom).disabled, false)
@@ -118,4 +124,54 @@ test('新装 DSH 的纸盒页可直接联动，无需先养一只旧版小猪', 
   await settle()
   assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.url), ['/dsh-piggy/external/connect'])
   assert.ok(findByAttr(contentOf(dom), 'data-action', 'hatch'))
+})
+
+test('首次打开面板显示一次迁移说明，关闭后可从设置重看；DSH 提供两个安全链接', async () => {
+  const { dom, store } = await mount({ status: SNAPSHOT })
+  openPanel(dom)
+  await settle()
+  let dialog = migration(dom)
+  assert.ok(dialog)
+  assert.match(dialog.allText(), /桌面版已迁移到 piggy。/)
+  assert.match(dialog.allText(), /先导出旧存档，再到新版「设置 → 存档同步」导入。旧版仍可使用。/)
+  assert.equal(findByAttr(dialog, 'href', PIGGY_RELEASES_URL).getAttribute('rel'), 'noopener noreferrer')
+  assert.equal(findByAttr(dialog, 'href', PIGGY_QUARK_URL).getAttribute('rel'), 'noopener noreferrer')
+  dismissMigration(dom)
+  assert.equal(store.get(MIGRATION_NOTICE_KEY), 'dismissed')
+  assert.equal(migration(dom), undefined)
+  findByAttr(contentOf(dom), 'data-app', 'settings').fire('click')
+  await settle()
+  const guide = findByAttr(entry(dom), 'data-piggy-migration-guide', 'true')
+  guide.fire('click')
+  dialog = migration(dom)
+  assert.ok(dialog, '设置入口允许再次查看迁移说明')
+  dismissMigration(dom)
+})
+
+test('迁移说明不自动执行联动，旧桌面副本可复制两个固定地址', async t => {
+  const copied = []
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: text => copied.push(text) } } })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original)
+    else delete globalThis.navigator
+  })
+  const { dom, calls } = await mount({ status: SNAPSHOT, windowExtra: { __dshPiggyShell: { beginDrag() {} } } })
+  openPanel(dom, 'settings')
+  await settle()
+  const dialog = migration(dom)
+  assert.ok(dialog)
+  assert.ok(findByAttr(dialog, 'data-piggy-migration-copy', PIGGY_RELEASES_URL))
+  assert.ok(findByAttr(dialog, 'data-piggy-migration-copy', PIGGY_QUARK_URL))
+  findByAttr(dialog, 'data-piggy-migration-copy', PIGGY_RELEASES_URL).fire('click')
+  await settle()
+  assert.deepEqual(copied, [PIGGY_RELEASES_URL])
+  globalThis.navigator.clipboard.writeText = async () => { throw new Error('clipboard unavailable') }
+  findByAttr(dialog, 'data-piggy-migration-copy', PIGGY_QUARK_URL).fire('click')
+  await settle()
+  const manual = findByAttr(dialog, 'aria-label', '夸克网盘，手动复制地址')
+  assert.equal(manual.value, PIGGY_QUARK_URL)
+  assert.equal(manual.readOnly, true)
+  dismissMigration(dom)
+  assert.ok(!calls.some(c => c.url.includes('/external/connect')))
 })

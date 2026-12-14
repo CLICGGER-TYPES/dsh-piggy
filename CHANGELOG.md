@@ -5,9 +5,18 @@ All notable changes to `dsh-pig`. Versions follow the plugin's own
 
 ---
 
-## 未发布
+## [0.37.3] — 2026-12-14 · piggy 桌面迁移与工作事件批量接入
 
-- 桌面新功能迁至 [Rust 版 piggy](https://github.com/CLICGGER-TYPES/piggy)。旧版设置提供切换指南，DSH 可一键转发工作事件，保留内嵌存档和原有 Electron 配对流程。
+配套桌面外壳 0.6.9，存档仍为 v15。
+
+- 桌面新功能迁至 [Rust 版 piggy](https://github.com/CLICGGER-TYPES/piggy)。旧版首次打开面板时显示迁移说明；设置里可随时重看。先导出旧存档，再到新版「设置 → 存档同步」导入；旧版仍可使用。
+- 新版下载：[GitHub Releases](https://github.com/CLICGGER-TYPES/piggy/releases/latest)；国内用户可用[夸克网盘](https://pan.quark.cn/s/2c97245679ad)。
+- DSH 保留一键联动，只向 piggy 转发工作事件；不合并或清除旧存档。旧版 Electron 配对与外部桌宠管理继续可用。
+- 工作事件新增批量接收，重复事件继续按来源与 ID 去重，收据和游戏状态通过 WAL 原子提交；收据容量提升至 100,000 条，并保留单条接口供旧适配器使用。
+
+### 致谢
+
+感谢 [@WolalaQAQ](https://github.com/WolalaQAQ) 提交工作收据热路径优化、批量接口与容量提升（[#155](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/155)）。
 
 ## [0.37.3-rc.7] — 2026-12-02 · 左轮 0.2.3 与桌面回位/运行时修复
 

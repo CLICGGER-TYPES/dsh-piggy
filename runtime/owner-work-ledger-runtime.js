@@ -257,12 +257,11 @@ export function createOwnerWorkLedger(options) {
     if (entries.length === 0) return
     const cutoff = now() - WORK_EVENT_WINDOW_MS
     const next = new Map()
-    let nextPayloadBytes = 0
+    let nextPayloadBytes = receiptsPayloadBytes
     for (const [key, entry] of receipts) {
       if (entry.at >= cutoff) {
         next.set(key, entry)
-        nextPayloadBytes += Buffer.byteLength(JSON.stringify(entry))
-      }
+      } else nextPayloadBytes -= Buffer.byteLength(JSON.stringify(entry))
     }
     let added = 0
     for (const receipt of entries) {

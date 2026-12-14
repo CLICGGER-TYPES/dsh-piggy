@@ -34,6 +34,7 @@ import { renderStatusTab } from './tabs/status.js'
 import { renderStudyTab } from './tabs/study.js'
 import { renderSkinsTab } from './tabs/skins.js'
 import { renderSettingsTab } from './tabs/settings.js'
+import { maybeShowPiggyMigrationNotice } from './piggy-transition.js'
 import { pomodoroDraftOpen } from './tabs/pomodoro.js'
 import { renderRoomTab } from './tabs/room.js'
 import { roomBridge } from './room-bridge.js'
@@ -188,6 +189,10 @@ export function createPanel(ctx) {
         ctx.justBought = null
         restoreHover(ctx.content) // 重绘把扩展节点上的悬停（菜园的悬停卡）一起换掉了：指针还在原处就补发一次 mousemove，见 hover-restore.js
         restoreItemHover(ctx)
+        // Show the migration note after the user opens the panel, never from the separate pig-only window.
+        if (ctx.isOpen && desktopRole() !== 'pet') {
+          maybeShowPiggyMigrationNotice(ctx, desktopShell() !== null || stageShell() !== null)
+        }
       }
       function paintContent() {
         ctx.content.textContent = ''

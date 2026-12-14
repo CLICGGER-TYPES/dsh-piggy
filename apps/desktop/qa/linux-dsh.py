@@ -219,6 +219,22 @@ def has(page, selector):
     return page.locator(selector).count() > 0
 
 
+def check_migration_notice(page, dismiss=True):
+    selector = '[data-external-dialog="migration"]'
+    dialog = page.locator(selector)
+    if dialog.count() == 0:
+        return False
+    text = dialog.inner_text()
+    assert '桌面版已迁移到 piggy。' in text
+    assert '先导出旧存档，再到新版「设置 → 存档同步」导入。旧版仍可使用。' in text
+    assert dialog.locator('a[href="https://github.com/CLICGGER-TYPES/piggy/releases/latest"]').count() == 1
+    assert dialog.locator('a[href="https://pan.quark.cn/s/2c97245679ad"]').count() == 1
+    if dismiss:
+        click(page, '[data-external-action="dismiss"]')
+        wait(lambda: not has(page, selector), 'migration notice closed with mouse')
+    return True
+
+
 def tappable(page, selector):
     try:
         return coord(page, selector)['ok']
@@ -634,7 +650,13 @@ try:
         click(page, 'button:has-text("Continue")')
         wait(lambda: not has(page, 'button:has-text("Continue")'), 'native host welcome acknowledgement')
         open_web_menu(page)
+        assert check_migration_notice(page), 'first panel open should show the piggy migration note'
+        assert not has(page, '[data-external-dialog="migration"]'), 'dismissed migration note should not repeat'
+        home_tab(page, 'settings')
+        click(page, '[data-piggy-migration-guide="true"]')
+        assert check_migration_notice(page), 'settings must retain the migration guide'
         home_tab(page, 'bag')
+        assert not has(page, '[data-external-dialog="migration"]'), 'dismissed note must stay closed on ordinary navigation'
         click(page, '[data-bag="food"]')
         click(page, '[data-use="apple"]')
         wait(lambda: responses and responses[-1].json().get('inventory', {}).get('apple') == 2, 'DSH native feeding')

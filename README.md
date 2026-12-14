@@ -32,7 +32,7 @@
 | 动森语配音 | 无 | 支持 |
 | 后台 GPU 占用 | 随窗口和渲染负载变化 | 3D 窗口失焦后降帧，实测整卡平均占用 **0.00%**（RTX 4060 Laptop，约 5 秒采样） |
 
-1. 在运行 DeepSeek Harness 的电脑上[从 GitHub Releases 下载 `piggy v0.1.0`](https://github.com/CLICGGER-TYPES/piggy/releases/tag/v0.1.0)（国内用户可走[夸克网盘直链](https://pan.quark.cn/s/2c97245679ad)），解压启动并保持本机工作事件接收开启。
+1. 在运行 DeepSeek Harness 的电脑上[从 GitHub Releases 下载 piggy 最新版](https://github.com/CLICGGER-TYPES/piggy/releases/latest)（国内用户可走[夸克网盘直链](https://pan.quark.cn/s/2c97245679ad)），解压启动并保持本机工作事件接收开启。
 2. 打开 DSH 里的小猪，进入 **设置 → 一键联动本机 piggy**，或在「外部桌宠」中检测并连接。首次使用可直接在纸盒页点联动，无需拆盒。看到「已联动」后，DSH 会自动把工作事件转发给桌面小猪。已有的内嵌猪暂存，存档不合并，可在设置中切回。
 3. 已在用 `agy-piggy`、`opencode-piggy` 等 CLI 适配器的用户无需改代码。新版原生复用同一套 [`piggy-work-events` 协议](docs/guides/agent-adapters.md)，通过 `GET /health` 查询能力，单条投递用 `POST /events`，支持批量的接收端还提供 `POST /events/batch`。
 
@@ -125,9 +125,9 @@ npm run typecheck
 
 ## 版本与发布
 
-- 稳定版：游戏 0.37.2 / 桌面外壳 0.6.8。
-- 预览版：0.37.3-rc.7 / 0.6.9-rc.3；上一预览为 0.37.3-rc.6 / 0.6.9-rc.3。
-- npm `latest` 目前仍是 0.37.2；`rc` 标签由维护者在发布后手动更新。
+- 正式版源码：游戏 0.37.3 / 桌面外壳 0.6.9；旧稳定版为游戏 0.37.2 / 桌面外壳 0.6.8。
+- 上一预览版：0.37.3-rc.7 / 0.6.9-rc.3。
+- npm `latest` 目前仍是 0.37.0；主包与别名包 0.37.3 由维护者在 GitHub Release 后手动发布并核对。
 - 国内 Windows 渠道已从 Gitee 迁移到夸克网盘；Gitee 不再发布新版本，历史附件只作回退。
 
 发布页、校验文件和国内渠道见[发布渠道说明](docs/guides/releases.md)，逐版本变更见 [CHANGELOG](CHANGELOG.md)。
@@ -142,7 +142,7 @@ npm run typecheck
 
 | 贡献者 | 贡献 |
 |---|---|
-| [@WolalaQAQ](https://github.com/WolalaQAQ) | 运行时与 DSH 适配器拆分、工作事件接口、持久去重和事务恢复，以及后续可靠性补丁；按游戏能力控制 Windows 鼠标转发（[#19](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/19)），异步外壳 I/O 与更新生命周期（[#15](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/15)）、Windows 菜单与小猪窗口层级恢复及回归测试（[#21](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/21)）；提出并参与可选 DSH 外部桌宠方向讨论（[#14](https://github.com/CLICGGER-TYPES/dsh-piggy/issues/14)）；并协助完成 Windows、DSH 和 OpenCode 独立复核（[#12](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/12)、[#13](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/13)）；修复小猪切换立绘期间的点击穿透（[#144](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/144)）；修复磁盘满等写入失败在事务目录留下 `.tmp` 导致启动卡死（[#150](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/150)） |
+| [@WolalaQAQ](https://github.com/WolalaQAQ) | 运行时与 DSH 适配器拆分、工作事件接口、持久去重和事务恢复，以及后续可靠性补丁；工作收据热路径与批量接口（[#155](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/155)）；按游戏能力控制 Windows 鼠标转发（[#19](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/19)），异步外壳 I/O 与更新生命周期（[#15](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/15)）、Windows 菜单与小猪窗口层级恢复及回归测试（[#21](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/21)）；提出并参与可选 DSH 外部桌宠方向讨论（[#14](https://github.com/CLICGGER-TYPES/dsh-piggy/issues/14)）；并协助完成 Windows、DSH 和 OpenCode 独立复核（[#12](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/12)、[#13](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/13)）；修复小猪切换立绘期间的点击穿透（[#144](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/144)）；修复磁盘满等写入失败在事务目录留下 `.tmp` 导致启动卡死（[#150](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/150)） |
 | [@1nuoiscute](https://github.com/1nuoiscute) | 猪猪王原型与恶魔猪形态、肥猪体型和胖胖猪动作立绘；十六项成就与小猪徽章系统（[#6](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/6)）；扩展公共进度事件与十二项扩展成就（[#7](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/7)）；六项进阶成就与六枚互动徽章贴图（[#38](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/38)，含后续高光与站姿重绘）；成就列表筛选与快达成排序（[#136](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/136)）；早期截图链接修正与 Windows 入门文档（[#1](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/1)） |
 | [@Skipanic](https://github.com/Skipanic) | 云存档改用 git 同步的设计（[#34](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/34)）与推送、手动提交、按提交恢复实现（[#35](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/35)）；为完整档云同步方向提供建议 |
 | [@shpgy-shpgy](https://github.com/shpgy-shpgy) | 提交 macOS 多桌面空间下面板跟随猪所在空间的方案（[#143](https://github.com/CLICGGER-TYPES/dsh-piggy/pull/143)，由维护者实现并随 0.37.3-rc.3 发布）；反馈藏猪方块左右键交互（[#140](https://github.com/CLICGGER-TYPES/dsh-piggy/issues/140)） |
