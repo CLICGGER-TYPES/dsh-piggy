@@ -235,6 +235,15 @@ function Quit-Tile([int]$ProcessId) {
  }
  return $null
 }
+function Home-Tile([int]$ProcessId,[string]$Pattern,[string]$Description) {
+ $button=Find-GameButton $ProcessId $Pattern
+ if ($button) { return $button }
+ # Quit-Tile intentionally leaves the panel on its last page. Navigate back
+ # with the visible first-page dot before looking for other home apps.
+ $firstPage=Wait-Until { Find-GameButton $ProcessId '^第 1 页$' } 'first home-page dot'
+ Click-Element $firstPage
+ return Wait-Until { Find-GameButton $ProcessId $Pattern } $Description
+}
 function Close-Game($Process,$Root) {
  $button=Quit-Tile $Process.Id
  if (-not $button) { Open-GameMenu $Root; $button=Wait-Until { Quit-Tile $Process.Id } 'native quit tile' 20 }
@@ -281,7 +290,7 @@ function Run-Game([string]$Name,[string]$UserProfile,[int]$Expected,[bool]$Fresh
  Screenshot ($Name+'-menu')
  if($CheckIcons -and $Name -eq 'none'){Check-TrayIcon}
  if ($CheckExternal) {
-  Click-Element (Wait-Until { Find-GameButton $script:Game.Id '设置' } 'settings tile')
+  Click-Element (Home-Tile $script:Game.Id '^设置$' 'settings tile after returning to first home page')
   $guide=Wait-Until { Find-GameButton $script:Game.Id '^查看迁移说明$' } 'settings migration guide entry'
   Click-Element $guide
   if (-not (Dismiss-MigrationNotice $script:Game.Id ($Name+' settings guide'))) { throw 'Settings migration guide did not open its dialog' }
