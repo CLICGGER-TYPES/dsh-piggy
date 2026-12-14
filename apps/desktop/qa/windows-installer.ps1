@@ -174,6 +174,24 @@ function Find-GameButton([int]$ProcessId,[string]$Pattern) {
  }
  return $null
 }
+function Find-GameScrollAnchor([int]$ProcessId) {
+ # Stage windows only accept native input over their visible hit shape. Aim the
+ # wheel at an actual visible settings control so it reaches the page scroller;
+ # a fixed blank point beside the controls can pass through the transparent stage.
+ $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ProcessId)
+ $anchor=$null
+ foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)) {
+  foreach ($button in (Controls $window ([System.Windows.Automation.ControlType]::Button))) {
+   $current=$button.Current; $bounds=$current.BoundingRectangle
+   if ($current.Name -notmatch '^(🔄 更新|更新|🧩 扩展|扩展|导出存档|导入存档|云存档|允许 DSH 联动)$' -or
+       $current.IsOffscreen -or -not $current.IsEnabled -or $bounds.Width -le 0 -or $bounds.Height -le 0) { continue }
+   if (-not $anchor -or $bounds.Bottom -gt $anchor.bounds.Bottom) {
+    $anchor=@{name=[string]$current.Name;bounds=$bounds;window=[int]$window.Current.NativeWindowHandle}
+   }
+  }
+ }
+ return $anchor
+}
 function Copy-MigrationAddress([int]$ProcessId,$Button,[string]$Url,[string]$ManualFieldName) {
  Set-Clipboard -Value 'piggy-migration-qa-sentinel'
  Click-Element $Button
@@ -308,11 +326,15 @@ function Run-Game([string]$Name,[string]$UserProfile,[int]$Expected,[bool]$Fresh
   if (-not (Dismiss-MigrationNotice $script:Game.Id ($Name+' settings guide'))) { throw 'Settings migration guide did not open its dialog' }
   $back=Wait-Until { Find-GameButton $script:Game.Id '^‹$' } 'settings back button'
   $box=$back.Current.BoundingRectangle
-  [void][PiggyNative]::SetCursorPos([int]($box.X+130),[int]($box.Y+180))
   $toggle=$null
   for ($scroll=0;$scroll -lt 30;$scroll++) {
    $toggle=Find-GameButton $script:Game.Id '允许 DSH 联动'
    if ($toggle) { break }
+   $anchor=Find-GameScrollAnchor $script:Game.Id
+   if (-not $anchor) { throw 'No visible native settings control to receive scroll input' }
+   $anchorBounds=$anchor.bounds
+   [void][PiggyNative]::SetCursorPos([int]($anchorBounds.X+$anchorBounds.Width/2),[int]($anchorBounds.Y+$anchorBounds.Height/2))
+   Start-Sleep -Milliseconds 90
    [PiggyNative]::mouse_event(2048,0,0,[uint32]4294967176,[UIntPtr]::Zero)
    Start-Sleep -Milliseconds 180
   }
