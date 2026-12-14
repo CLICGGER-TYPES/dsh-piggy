@@ -241,6 +241,21 @@ function Home-Tile([int]$ProcessId,[string]$Pattern,[string]$Description) {
  }
  return Find-GameButton $ProcessId $Pattern
 }
+function Visible-GameButtons([int]$ProcessId,[int]$Limit=80) {
+ $visible=[System.Collections.Generic.List[object]]::new()
+ $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ProcessId)
+ foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)) {
+  $windowBounds=$window.Current.BoundingRectangle
+  if ($window.Current.IsOffscreen -or $windowBounds.Width -lt 80 -or $windowBounds.Height -lt 80) { continue }
+  foreach ($button in (Controls $window ([System.Windows.Automation.ControlType]::Button))) {
+   $current=$button.Current; $bounds=$current.BoundingRectangle
+   if ($current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) { continue }
+   $visible.Add(@{name=[string]$current.Name;enabled=$current.IsEnabled;rect=$bounds.ToString();window=[string]$window.Current.Name;windowHandle=[int]$window.Current.NativeWindowHandle})
+   if ($visible.Count -ge $Limit) { return $visible.ToArray() }
+  }
+ }
+ return $visible.ToArray()
+}
 function Close-Game($Process,$Root) {
  $button=Quit-Tile $Process.Id
  if (-not $button) { Open-GameMenu $Root; $button=Wait-Until { Quit-Tile $Process.Id } 'native quit tile' 20 }
@@ -287,8 +302,8 @@ function Run-Game([string]$Name,[string]$UserProfile,[int]$Expected,[bool]$Fresh
  Screenshot ($Name+'-menu')
  if($CheckIcons -and $Name -eq 'none'){Check-TrayIcon}
  if ($CheckExternal) {
-  Click-Element (Wait-Until { Home-Tile $script:Game.Id '^设置$' 'settings tile on home pages' } 'settings tile on home pages')
-  $guide=Wait-Until { Find-GameButton $script:Game.Id '^查看迁移说明$' } 'settings migration guide entry'
+  Click-Element (Wait-Until { Home-Tile $script:Game.Id '设置' 'settings tile on home pages' } 'settings tile on home pages')
+  $guide=Wait-Until { Find-GameButton $script:Game.Id '查看迁移说明' } 'settings migration guide entry'
   Click-Element $guide
   if (-not (Dismiss-MigrationNotice $script:Game.Id ($Name+' settings guide'))) { throw 'Settings migration guide did not open its dialog' }
   $back=Wait-Until { Find-GameButton $script:Game.Id '^‹$' } 'settings back button'
@@ -374,6 +389,9 @@ try {
  @{ok=$true;cases=$Results;vm='GitHub windows-latest';input='native Win32 mouse';version='QA only, not published'} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Out 'report.json') -Encoding UTF8
 } catch {
  try { Screenshot 'failure-desktop' } catch {}
+ try {
+  @(Visible-GameButtons $script:Game.Id) | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Out 'failure-visible-buttons.json') -Encoding UTF8
+ } catch {}
  foreach ($dir in @($DataProfile,$DefaultProfile)) {
   if (Test-Path (Join-Path $dir 'piggy.log')) { Copy-Item (Join-Path $dir 'piggy.log') (Join-Path $Out ((Split-Path $dir -Leaf)+'-piggy.log')) }
   if (Test-Path (Join-Path $dir 'window.json')) { Copy-Item (Join-Path $dir 'window.json') (Join-Path $Out ((Split-Path $dir -Leaf)+'-window.json')) }
