@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { createSaveArchive, parseSaveArchive } from '../../../runtime/save-archive.js'
+import { WORK_RECEIPT_MAX_BYTES } from '../../../runtime/work-events.js'
 import { makeZip, readZip } from '../../../runtime/save-zip.js'
 import { officialList } from '../../../store/ext-import.js'
 import { assetNames, fileList } from '../../../store/ext-files.js'
@@ -211,7 +212,7 @@ test('拒绝虽匹配自定义皮肤前缀、但没有被场景验证器检查�
 test('存档总展开体积校验包含 backup.json 清单本身', () => {
   const root = mkdtempSync(join(tmpdir(), 'piggy-save-limit-'))
   try {
-    const skins = Array.from({ length: 68 }, (_, index) => {
+    const skins = Array.from({ length: 100 }, (_, index) => {
       const key = `skin-${index}`, art = `custom-${key}`
       return { key, art, label: key, scenes: REQUIRED_SKIN_SCENES }
     })
@@ -222,16 +223,29 @@ test('存档总展开体积校验包含 backup.json 清单本身', () => {
       writeFileSync(join(root, 'skins', `${skin.art}${scene === 'idle' ? '' : '-' + scene}.svg`), body)
     }
 
-    const statePath = join(root, 'state.json'), state = { version: 14, name: 'big', customSkins: skins, filler: 'x'.repeat(90_000) }
+    const skinsTotal = skins.length * REQUIRED_SKIN_SCENES.length * body.length
+    const statePath = join(root, 'state.json')
+    const baseState = { version: 14, name: 'big', customSkins: skins, filler: '' }
+    const baseBytes = Buffer.byteLength(JSON.stringify(baseState))
+    const receipts = Array.from({ length: 32_000 }, (_, index) => ({
+      version: 1, source: 'opencode', id: `id-${String(index).padStart(6, '0')}-${'x'.repeat(140)}`,
+      type: 'tool', at: NOW, disposition: 'applied',
+    }))
+    const receiptsBytes = Buffer.byteLength(JSON.stringify({ version: 1, receipts }))
+    const targetFiller = Math.max(0, 64 * 1024 * 1024 - skinsTotal - receiptsBytes - baseBytes - 4096)
+    const state = { ...baseState, filler: 'x'.repeat(targetFiller) }
     const stateBytes = Buffer.from(JSON.stringify(state)), files = new Map([['state.json', stateBytes]])
+    mkdirSync(join(root, 'state.json.work-events'))
+    writeFileSync(join(root, 'state.json.work-events', 'receipts.json'), JSON.stringify({ version: 1, receipts }))
+    files.set('state.json.work-events/receipts.json', Buffer.from(JSON.stringify({ version: 1, receipts })))
     for (const skin of skins) for (const scene of REQUIRED_SKIN_SCENES) {
       files.set(`skins/${skin.art}${scene === 'idle' ? '' : '-' + scene}.svg`, body)
     }
     const manifest = { version: 1, gameVersion: '', stateVersion: 14, createdAt: NOW,
       files: Object.fromEntries([...files].map(([name, value]) => [name, { size: value.length, sha256: createHash('sha256').update(value).digest('hex') }])) }
     const manifestBytes = Buffer.from(JSON.stringify(manifest))
-    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) <= 32 * 1024 * 1024)
-    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) + manifestBytes.length > 32 * 1024 * 1024)
+    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) <= 64 * 1024 * 1024)
+    assert([...files.values()].reduce((sum, value) => sum + value.length, 0) + manifestBytes.length > 64 * 1024 * 1024)
     assert.throws(() => createSaveArchive({ statePath, state, gameVersion: '', nowMs: NOW }), /备份上限/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
@@ -253,7 +267,7 @@ test('超限 receipts 文件拒绝导出', () => {
     mkdirSync(`${s.statePath}.work-events`)
     const receiptsPath = join(`${s.statePath}.work-events`, 'receipts.json')
     writeFileSync(receiptsPath, '{}')
-    truncateSync(receiptsPath, 8 * 1024 * 1024 + 1)
+    truncateSync(receiptsPath, WORK_RECEIPT_MAX_BYTES + 1)
     assert.throws(() => createSaveArchive({ statePath: s.statePath, state: s.state, nowMs: NOW }), /超过大小上限/)
   } finally { s.cleanup() }
 })
@@ -268,6 +282,9 @@ test('ZIP 解码拒绝符号链接、重复路径、解压炸弹和损坏边界'
   assert.throws(() => readZip(symlink), /不安全/)
   const bomb = makeZip([['large', Buffer.alloc(4096, 65)]])
   assert.throws(() => readZip(bomb, { maxFileBytes: 128 }), /太大/)
+  const receiptSized = makeZip([['receipts.json', Buffer.alloc(9 * 1024 * 1024)]])
+  assert.throws(() => readZip(receiptSized), /太大/)
+  assert.equal(readZip(receiptSized, { maxBytes: 64 * 1024 * 1024, maxFileBytes: WORK_RECEIPT_MAX_BYTES }).get('receipts.json').length, 9 * 1024 * 1024)
   const badEocd = Buffer.concat([makeZip([['state.json', state]]), Buffer.from('trailing')])
   assert.throws(() => readZip(badEocd), /目录无效/)
 })

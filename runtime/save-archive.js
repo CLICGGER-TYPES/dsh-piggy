@@ -10,7 +10,7 @@ import { officialList, isOfficial } from '../store/ext-import.js'
 import { assetNames, fileList } from '../store/ext-files.js'
 import { REQUIRED_SKIN_SCENES, SKIN_SCENES } from '../packages/pet-core/src/data/skins.js'
 import { validateSkinFiles } from '../store/skin-pack.js'
-import { validateWorkEvent, workEventKey } from './work-events.js'
+import { WORK_RECEIPT_LIMIT, WORK_RECEIPT_MAX_BYTES, validateWorkEvent, workEventKey } from './work-events.js'
 import { makeZip, readZip } from './save-zip.js'
 import { assertStatePathLayout } from './save-layout.js'
 
@@ -148,19 +148,20 @@ export function createSaveArchive({ statePath, state, gameVersion = '', nowMs = 
   try {
     const stat = lstatSync(receiptsPath)
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('工作收据必须是普通文件')
-    if (stat.size > 8 * 1024 * 1024) throw new Error('工作收据超过大小上限')
+    if (stat.size > WORK_RECEIPT_MAX_BYTES) throw new Error('工作收据超过大小上限')
     const parsed = JSON.parse(readFileSync(receiptsPath, 'utf8'))
     validateReceipts(parsed)
     files.set('state.json.work-events/receipts.json', Buffer.from(JSON.stringify(parsed)))
   } catch (error) { if (error?.code !== 'ENOENT') throw new Error(`工作收据无效：${error.message}`) }
   const uncompressed = [...files.values()].reduce((sum, body) => sum + body.length, 0)
-  if (files.size >= MAX_FILES || uncompressed > 32 * 1024 * 1024 || [...files.values()].some(body => body.length > 8 * 1024 * 1024)) throw new Error('存档内容超过备份上限')
+  if (files.size >= MAX_FILES || uncompressed > 64 * 1024 * 1024 || [...files].some(([name, body]) =>
+    body.length > (name === 'state.json.work-events/receipts.json' ? WORK_RECEIPT_MAX_BYTES : 8 * 1024 * 1024))) throw new Error('存档内容超过备份上限')
   const manifest = { version: 1, gameVersion, stateVersion: state?.version ?? 0, mergeRulesVersion: MERGE_RULES_VERSION, createdAt: nowMs,
     files: Object.fromEntries([...files].map(([name, body]) => [name, { size: body.length, sha256: sha(body) }])) }
   const manifestBytes = Buffer.from(JSON.stringify(manifest))
-  if (uncompressed + manifestBytes.length > 32 * 1024 * 1024 || manifestBytes.length > 8 * 1024 * 1024) throw new Error('存档内容超过备份上限')
+  if (uncompressed + manifestBytes.length > 64 * 1024 * 1024 || manifestBytes.length > 8 * 1024 * 1024) throw new Error('存档内容超过备份上限')
   const buffer = makeZip([...files, ['backup.json', manifestBytes]])
-  if (buffer.length > 32 * 1024 * 1024) throw new Error('存档 ZIP 超过大小上限')
+  if (buffer.length > 64 * 1024 * 1024) throw new Error('存档 ZIP 超过大小上限')
   // 文件名和界面里的“备份时间”都按本机时区显示；用 UTC 会让用户看到早/晚几个小时的备份。
   const date = new Date(nowMs), pad = value => String(value).padStart(2, '0')
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
@@ -168,7 +169,7 @@ export function createSaveArchive({ statePath, state, gameVersion = '', nowMs = 
 }
 
 function validateReceipts(value) {
-  if (value?.version !== 1 || !Array.isArray(value.receipts) || value.receipts.length > 20000) throw new Error('工作收据无效')
+  if (value?.version !== 1 || !Array.isArray(value.receipts) || value.receipts.length > WORK_RECEIPT_LIMIT) throw new Error('工作收据无效')
   const seen = new Set()
   for (const receipt of value.receipts) {
     if (!receipt || typeof receipt !== 'object') throw new Error('工作收据无效')
@@ -196,7 +197,7 @@ export function parseSaveArchive(buffer, { nowMs = Date.now() } = {}) {
     const legacyParsed = parseState(parsed, { nowMs, legacy: true, files: new Map([['state.json', Buffer.from(JSON.stringify(parsed))]]), warnings })
     return { ...legacyParsed, stateVersion: Number.isSafeInteger(parsed?.version) ? parsed.version : 0, mergeRulesVersion: MERGE_RULES_VERSION }
   }
-  const archive = readZip(buffer), manifestBytes = archive.get('backup.json')
+  const archive = readZip(buffer, { maxBytes: 64 * 1024 * 1024, maxFiles: MAX_FILES, maxFileBytes: WORK_RECEIPT_MAX_BYTES }), manifestBytes = archive.get('backup.json')
   if (!manifestBytes) throw new Error('存档 ZIP 缺少 backup.json')
   let manifest; try { manifest = JSON.parse(manifestBytes.toString('utf8')) } catch { throw new Error('存档清单损坏') }
   if (manifest?.version !== 1 || !manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files) ||
@@ -205,6 +206,7 @@ export function parseSaveArchive(buffer, { nowMs = Date.now() } = {}) {
   if (Object.keys(manifest.files).length !== archive.size - 1) throw new Error('存档文件清单不匹配')
   const files = new Map([...archive].filter(([name]) => name !== 'backup.json'))
   for (const [name, body] of files) {
+    if (body.length > (name === 'state.json.work-events/receipts.json' ? WORK_RECEIPT_MAX_BYTES : 8 * 1024 * 1024)) throw new Error('存档文件超过大小上限')
     const record = manifest.files[name]
     if (!validateName(name) || !record || record.size !== body.length || record.sha256 !== sha(body)) throw new Error('存档文件校验失败')
   }

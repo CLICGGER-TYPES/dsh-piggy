@@ -20,6 +20,7 @@ import { inspectOwnerDocumentFile, recoverOwnerDocumentTransaction } from './own
 import { acquireGameLock } from './owner-lock.js'
 import { createSaveArchive } from './save-archive.js'
 import { makeZip, readZip } from './save-zip.js'
+import { WORK_RECEIPT_MAX_BYTES } from './work-events.js'
 import { readWorkJson } from './work-files.js'
 
 export { OWNER_ARCHIVE_FORMAT, OWNER_ARCHIVE_VERSION, OWNER_ARCHIVE_MANIFEST, OWNER_DOCUMENT_ENTRY, OWNER_RECEIPTS_ENTRY }
@@ -114,7 +115,7 @@ export function exportLegacySaveArchiveAsOwnerDocumentArchive({ archiveBuffer, o
     files: fileRecords,
   }
   const buffer = makeZip([...archiveFiles, [OWNER_ARCHIVE_MANIFEST, Buffer.from(JSON.stringify(manifest))]])
-  readZip(buffer)
+  readZip(buffer, { maxBytes: 64 * 1024 * 1024, maxFileBytes: WORK_RECEIPT_MAX_BYTES })
   return { buffer, name: 'piggy-owner-save.zip', ownerId, pigIds: [pigId], warnings: parsed.warnings }
 }
 
@@ -152,7 +153,7 @@ export function exportOwnerDocumentArchive({ ownerDocumentPath, ownerId, nowMs =
       const built = createSaveArchive({ statePath: viewPath, state: projectOwnerDocumentToLegacyV15(document, pig.pigId),
         gameVersion: PACKAGE_VERSION, nowMs })
       for (const warning of built.summary.warnings ?? []) warnings.add(warning)
-      for (const [name, body] of readZip(built.buffer)) {
+      for (const [name, body] of readZip(built.buffer, { maxBytes: 64 * 1024 * 1024, maxFileBytes: WORK_RECEIPT_MAX_BYTES })) {
         if (name === 'state.json' || name === 'backup.json') continue
         if (!allowedSidecar(name)) throw new Error(`unsupported owner sidecar: ${name}`)
         const previous = sidecars.get(name)
@@ -176,7 +177,7 @@ export function exportOwnerDocumentArchive({ ownerDocumentPath, ownerId, nowMs =
       files: fileRecords,
     }
     const buffer = makeZip([...archiveFiles, [OWNER_ARCHIVE_MANIFEST, Buffer.from(JSON.stringify(manifest))]])
-    readZip(buffer)
+    readZip(buffer, { maxBytes: 64 * 1024 * 1024, maxFileBytes: WORK_RECEIPT_MAX_BYTES })
     return { buffer, name: 'piggy-owner-save.zip', ownerId, pigIds: manifest.pigIds, warnings: [...warnings] }
   })
 }

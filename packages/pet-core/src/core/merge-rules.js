@@ -14,8 +14,8 @@ import { dayKeyFor } from './clock.js'
 /** 合并规则自身的版本；新增/改变合并规则时 +1，不要求 STATE_VERSION 变化。 */
 export const MERGE_RULES_VERSION = 1
 
-/** 收据上限（和 runtime/work-ledger.js 的同名上限保持一致）。 */
-export const MERGE_RECEIPT_LIMIT = 20000
+/** 收据上限（和 runtime/work-events.js 的 WORK_RECEIPT_LIMIT 保持一致）。 */
+export const MERGE_RECEIPT_LIMIT = 100_000
 export const MERGE_SKIN_LIMIT = 128
 
 export const MAX_SAFE = Number.MAX_SAFE_INTEGER

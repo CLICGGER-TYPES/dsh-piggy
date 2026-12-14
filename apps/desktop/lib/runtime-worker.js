@@ -284,6 +284,7 @@ async function request(message) {
     return { ok: true }
   }
   if (message.method === 'acceptWorkEvent') return host.acceptWorkEvent(...message.args)
+  if (message.method === 'acceptWorkEvents') return host.acceptWorkEvents(...message.args)
   if (message.method === 'work-event-sources') {
     if (typeof host?.workEventSources !== 'function') return { ok: false, sources: [] }
     return { ok: true, sources: host.workEventSources() }

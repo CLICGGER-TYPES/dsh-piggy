@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import { hatchEgg, STATE_VERSION } from '../../../src/host/core.js'
+import { createGameRuntime } from '../../../runtime/index.js'
 import { exportLegacySaveArchiveAsOwnerDocumentArchive, exportOwnerDocumentArchive, createOwnerDocumentArchiveImporter, OWNER_ARCHIVE_MANIFEST, OWNER_DOCUMENT_ENTRY, OWNER_RECEIPTS_ENTRY } from '../../../runtime/owner-document-archive.js'
 import { createSaveArchive } from '../../../runtime/save-archive.js'
 import { readZip, makeZip } from '../../../runtime/save-zip.js'
@@ -266,5 +267,53 @@ test('archive import recovery rolls back hidden staging and cleans a directory a
     assert.deepEqual(committed, { recovered: true, committedCleanup: true })
     assert.equal(inspectOwnerDocumentFile(secondTarget).kind, 'owner-document')
     assert.equal(readdirSync(parent).some(name => name.startsWith('.owner-archive-import-')), false)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('owner archive and runtime support >20000 receipts up to WORK_RECEIPT_LIMIT', async () => {
+  const root = temp(), sourceRoot = join(root, 'source')
+  mkdirSync(sourceRoot)
+  try {
+    const legacyPath = join(root, 'legacy-v15.json')
+    writeFileSync(legacyPath, JSON.stringify(legacyPig('大收据猪')))
+    const ownerDocumentPath = join(sourceRoot, 'owner-document.json')
+    const initRt = createGameRuntime({
+      statePath: ownerDocumentPath,
+      ownerDocumentPath,
+      legacyStatePath: legacyPath,
+      ownerId: 'owner-a',
+      pigId: 'pig-a',
+      now: () => NOW,
+    })
+    await initRt.dispose()
+    const count = 25_000
+    const receipts = Array.from({ length: count }, (_, i) => ({
+      version: 1,
+      source: 'opencode',
+      id: `bulk-${String(i).padStart(6, '0')}`,
+      type: 'tool',
+      at: NOW - 10_000 + i,
+      ownerId: 'owner-a',
+      pigId: 'pig-a',
+      disposition: 'applied',
+    }))
+    writeWorkJson(join(`${ownerDocumentPath}.work-events`, 'receipts.json'), { version: 2, receipts })
+
+    const rt = createGameRuntime({ statePath: ownerDocumentPath, ownerDocumentPath, ownerId: 'owner-a', pigId: 'pig-a', now: () => NOW + count })
+    try {
+      const added = rt.acceptWorkEvent({ version: 1, source: 'opencode', id: 'bulk-new-1', type: 'tool', at: NOW + count }, rt.session)
+      assert.equal(added.status, 'applied')
+    } finally {
+      await rt.dispose()
+    }
+
+    const exported = exportOwnerDocumentArchive({ ownerDocumentPath, ownerId: 'owner-a', nowMs: NOW + count })
+    const targetPath = join(root, 'restored', 'owner-document.json')
+    const importer = createOwnerDocumentArchiveImporter({ ownerDocumentPath: targetPath, now: () => NOW + count })
+    const preview = importer.preview(exported.buffer)
+    assert.equal(preview.ok, true, JSON.stringify(preview))
+    const imported = importer.import(preview.token, { acceptWarnings: true })
+    assert.equal(imported.ok, true, JSON.stringify(imported))
+    assert.equal(readWorkJson(`${targetPath}.work-events/receipts.json`).receipts.length, count + 1)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

@@ -420,3 +420,91 @@ test('DSH and Desktop explicit adapters retain the old state/act host contract',
     await desktopHost.dispose()
   }
 })
+
+test('acceptWorkEvents 批量事务一次提交、同批去重与校验，并支持 v2 批量 WAL 恢复及外部收据变更感知', async t => {
+  const f = fixture()
+  t.after(() => rmSync(f.directory, { recursive: true, force: true }))
+  const runtime = open(f)
+  const baseAt = Date.now()
+  try {
+    const batch = [
+      { version: 1, source: 'opencode', id: 'e1', type: 'tool', at: baseAt },
+      { version: 1, source: 'opencode', id: 'e1', type: 'tool', at: baseAt },
+      { version: 1, source: 'opencode', id: 'e1', type: 'message', at: baseAt },
+      { version: 1, source: 'opencode', id: 'e2', type: 'turn', at: baseAt + 1 },
+      { version: 1, source: 'opencode', id: 'expired', type: 'tool', at: baseAt - 8 * 86400_000 },
+    ]
+    const out = runtime.acceptWorkEvents(batch, runtime.session)
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.results.map(r => [r.ok, r.status]), [
+      [true, 'applied'],
+      [true, 'duplicate'],
+      [false, 409],
+      [true, 'applied'],
+      [false, 422],
+    ])
+    assert.equal(runtime.store.state.stats.tools, 1)
+    assert.equal(runtime.store.state.stats.turns, 1)
+
+    // 外部修改 receipts.json（删除重写入 1 条额外收据）必须令 stat 指纹缓存失效
+    const workDirectory = `${f.ownerDocumentPath}.work-events`
+    const receiptPath = join(workDirectory, 'receipts.json')
+    const saved = JSON.parse(readFileSync(receiptPath, 'utf8'))
+    saved.receipts.push({
+      version: 1,
+      source: 'opencode',
+      id: 'ext-injected',
+      type: 'tool',
+      at: baseAt + 2,
+      ownerId: 'owner-local',
+      pigId: 'pig-a',
+      disposition: 'applied',
+    })
+    writeWorkJson(receiptPath, saved)
+    assert.equal(
+      runtime.acceptWorkEvent({ version: 1, source: 'opencode', id: 'ext-injected', type: 'tool', at: baseAt + 2 }, runtime.session).status,
+      'duplicate',
+      '外部修改 receipts.json 后缓存必须失效并识别新收据',
+    )
+  } finally {
+    await runtime.dispose()
+  }
+
+  // 验证 version: 2 批量 WAL 崩溃恢复（before-document -> 自动补提交并写入全部收据）
+  const before = inspectOwnerDocumentFile(f.ownerDocumentPath)
+  assert.equal(before.kind, 'owner-document')
+  if (before.kind !== 'owner-document') throw new Error('expected owner document')
+  const nextDoc = structuredClone(before.document)
+  nextDoc.pigs[0].body.stats.tools += 2
+  const nextRevision = (await import('node:crypto')).createHash('sha256').update(serializeOwnerDocument(nextDoc)).digest('hex')
+  const e3 = { version: 1, source: 'opencode', id: 'wal-v2-1', type: 'tool', at: baseAt + 10 }
+  const e4 = { version: 1, source: 'opencode', id: 'wal-v2-2', type: 'tool', at: baseAt + 11 }
+  const workDirectory = `${f.ownerDocumentPath}.work-events`
+  writeWorkJson(join(workDirectory, 'transaction.json'), {
+    version: 2,
+    ownerId: 'owner-local',
+    pigId: 'pig-a',
+    sessionId: 'sess-wal-v2',
+    generation: 1,
+    events: [e3, e4],
+    receipts: [
+      { ...e3, ownerId: 'owner-local', pigId: 'pig-a', disposition: 'applied' },
+      { ...e4, ownerId: 'owner-local', pigId: 'pig-a', disposition: 'applied' },
+    ],
+    beforeRevision: before.revision,
+    nextRevision,
+    beforeDocument: before.document,
+    nextDocument: nextDoc,
+  })
+  const recovered = createGameRuntime({ statePath: f.ownerDocumentPath, ownerDocumentPath: f.ownerDocumentPath, pigId: 'pig-a', now: () => Date.now() })
+  try {
+    assert.equal(recovered.acceptWorkEvent(e3, recovered.session).status, 'duplicate')
+    assert.equal(recovered.acceptWorkEvent(e4, recovered.session).status, 'duplicate')
+    const after = inspectOwnerDocumentFile(f.ownerDocumentPath)
+    assert.equal(after.kind, 'owner-document')
+    if (after.kind !== 'owner-document') throw new Error('expected owner document')
+    assert.equal(after.revision, nextRevision)
+  } finally {
+    await recovered.dispose()
+  }
+})

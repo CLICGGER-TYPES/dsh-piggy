@@ -14,7 +14,7 @@ import { OWNER_DOCUMENT_VERSION, ownerDocumentFromLegacyV15, parseOwnerDocument,
 import { PACKAGE_VERSION } from '../src/host/snapshot.js'
 import { createSaveArchive, parseSaveArchive } from './save-archive.js'
 import { readZip, makeZip } from './save-zip.js'
-import { validateWorkEvent, workEventKey } from './work-events.js'
+import { WORK_RECEIPT_LIMIT, WORK_RECEIPT_MAX_BYTES, validateWorkEvent, workEventKey } from './work-events.js'
 
 export const OWNER_ARCHIVE_FORMAT = 'dsh-piggy-owner-document'
 export const OWNER_ARCHIVE_VERSION = 1
@@ -78,7 +78,7 @@ export function assertOwnerReferences(document) {
 /** @param {unknown} value @param {import('../store/owner-document.js').OwnerDocument} document */
 export function validateOwnerReceipts(value, document) {
   if (!isRecord(value) || Object.keys(value).sort().join(',') !== 'receipts,version' ||
-      value.version !== 2 || !Array.isArray(value.receipts) || value.receipts.length > 20_000) {
+      value.version !== 2 || !Array.isArray(value.receipts) || value.receipts.length > WORK_RECEIPT_LIMIT) {
     throw new Error('owner work receipts are invalid; evidence preserved')
   }
   const pigIds = new Set(document.pigs.map(pig => pig.pigId)), seen = new Set()
@@ -128,7 +128,7 @@ function validateManifestReceipts(raw, document) {
 /** @param {Buffer} buffer @param {string|null} ownerId @param {string|null} pigId @param {number} nowMs */
 export function parseOwnerArchive(buffer, ownerId, pigId, nowMs) {
   let files
-  try { files = readZip(buffer) } catch { return null }
+  try { files = readZip(buffer, { maxBytes: 64 * 1024 * 1024, maxFiles: 512, maxFileBytes: WORK_RECEIPT_MAX_BYTES }) } catch { return null }
   const manifestBytes = files.get(OWNER_ARCHIVE_MANIFEST)
   if (manifestBytes === undefined) return null
   let manifest
@@ -154,6 +154,7 @@ export function parseOwnerArchive(buffer, ownerId, pigId, nowMs) {
   }
   if (pigId !== null && !document.pigs.some(pig => pig.pigId === pigId)) throw new Error('requested pigId is not present in owner archive')
   const names = [...files.keys()].filter(name => name !== OWNER_ARCHIVE_MANIFEST)
+  if (files.get(OWNER_ARCHIVE_MANIFEST).length > 8 * 1024 * 1024) throw new Error('owner archive manifest exceeds size limit')
   if (Object.keys(manifestFiles).length !== names.length || names.some(name => !Object.hasOwn(manifestFiles, name))) {
     throw new Error('owner archive file list does not match manifest')
   }
@@ -165,11 +166,15 @@ export function parseOwnerArchive(buffer, ownerId, pigId, nowMs) {
     const record = manifestFiles[name]
     if (body === undefined || !isRecord(record) || Object.keys(record).sort().join(',') !== 'sha256,size' ||
         record.size !== body.length || record.sha256 !== sha256(body)) throw new Error(`owner archive file integrity failed: ${name}`)
-    if (name === OWNER_DOCUMENT_ENTRY) continue
+    if (name === OWNER_DOCUMENT_ENTRY) {
+      if (body.length > 8 * 1024 * 1024) throw new Error('owner document exceeds size limit')
+      continue
+    }
     if (name === OWNER_RECEIPTS_ENTRY) {
       receipts = validateManifestReceipts(body, document)
       continue
     }
+    if (body.length > 8 * 1024 * 1024) throw new Error(`owner archive sidecar exceeds size limit: ${name}`)
     if (!allowedSidecar(name)) throw new Error(`owner archive contains an unsupported file: ${name}`)
     sidecars.set(name, body)
   }
