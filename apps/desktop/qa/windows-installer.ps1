@@ -19,6 +19,7 @@ $Qa = Join-Path $env:RUNNER_TEMP ('piggy-installer-' + [Guid]::NewGuid().ToStrin
 # electron-builder appends APP_FILENAME when the chosen directory lacks it.
 $AppDir = Join-Path $Qa 'Program files/dsh-piggy'
 $DataProfile = Join-Path $Qa 'personal profile'
+$StageProfile = Join-Path $Qa 'stage first-open profile'
 $DefaultProfile = Join-Path $env:APPDATA 'piggy'
 $LegacyProfile = Join-Path $env:APPDATA 'dsh-piggy-desktop'
 $Catalog = Get-Content (Join-Path $Repository 'apps/desktop/build/optional-extensions/catalog.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -39,13 +40,17 @@ function Mouse-Point([int]$X,[int]$Y,[bool]$Right=$false) {
 function Click-Element($Element) {
  # Polls/import completion can rebuild Chromium buttons. Reacquire the same
  # visible accessible target by its identity while waiting for layout to settle.
- $identity=@{name=$Element.Current.Name;process=$Element.Current.ProcessId;type=$Element.Current.ControlType}
+ $windowHandle=0
+ if ($Element.PSObject.Properties['WindowHandle']) { $windowHandle=[int]$Element.WindowHandle }
+ $identity=@{name=$Element.Current.Name;process=$Element.Current.ProcessId;type=$Element.Current.ControlType;window=$windowHandle}
  if (-not $identity.name) { throw 'Native click target has no accessible identity' }
  $position=@{previous='';stable=0}
  $target=Wait-Until {
   $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$identity.process)
   foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)) {
-   if ($window.Current.IsOffscreen) { continue }
+   $windowBounds=$window.Current.BoundingRectangle
+   if ($window.Current.IsOffscreen -or $windowBounds.Width -lt 80 -or $windowBounds.Height -lt 80 -or
+       ($identity.window -ne 0 -and [int]$window.Current.NativeWindowHandle -ne $identity.window)) { continue }
    foreach ($candidate in (Controls $window $identity.type)) {
     $box=$candidate.Current.BoundingRectangle
     if ($candidate.Current.Name -ne $identity.name -or $candidate.Current.IsOffscreen -or -not $candidate.Current.IsEnabled -or $box.Width -le 0 -or $box.Height -le 0) { continue }
@@ -156,19 +161,51 @@ function Install-Pick([string]$Name,[string[]]$Keys,[bool]$Cancel=$false,[bool]$
 function Find-GameButton([int]$ProcessId,[string]$Pattern) {
  $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ProcessId)
  foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)) {
-  if ($window.Current.IsOffscreen -or $window.Current.BoundingRectangle.Width -lt 80) { continue }
+  $windowBounds=$window.Current.BoundingRectangle
+  if ($window.Current.IsOffscreen -or $windowBounds.Width -lt 80 -or $windowBounds.Height -lt 80) { continue }
   foreach ($button in (Controls $window ([System.Windows.Automation.ControlType]::Button))) {
    $current=$button.Current
    if ($current.Name -match $Pattern -and -not $current.IsOffscreen -and $current.IsEnabled -and $current.BoundingRectangle.Width -gt 0) {
     # Keep identity by value; Chromium may replace the live node before click.
     return @{Current=@{Name=[string]$current.Name;ProcessId=[int]$current.ProcessId;
-     ControlType=$current.ControlType;BoundingRectangle=$current.BoundingRectangle}}
+     ControlType=$current.ControlType;BoundingRectangle=$current.BoundingRectangle};WindowHandle=[int]$window.Current.NativeWindowHandle}
    }
   }
  }
  return $null
 }
+function Copy-MigrationAddress([int]$ProcessId,$Button,[string]$Url,[string]$ManualFieldName) {
+ Set-Clipboard -Value 'piggy-migration-qa-sentinel'
+ Click-Element $Button
+ return Wait-Until {
+  try { if ((Get-Clipboard -Raw -ErrorAction SilentlyContinue) -eq $Url) { return 'clipboard' } } catch {}
+  $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$ProcessId)
+  foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)) {
+   foreach ($field in (Controls $window ([System.Windows.Automation.ControlType]::Edit))) {
+    if ($field.Current.Name -ne $ManualFieldName -or $field.Current.IsOffscreen) { continue }
+    try { if ($field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $Url) { return 'selectable URL' } } catch {}
+   }
+  }
+  return $false
+ } 'migration URL copied or exposed for manual copy' 10
+}
+function Dismiss-MigrationNotice([int]$ProcessId,[string]$ProfileCase) {
+ $github=Find-GameButton $ProcessId '^复制GitHub Releases$'
+ $quark=Find-GameButton $ProcessId '^复制夸克网盘$'
+ if (-not $github -and -not $quark) { return $false }
+ if (-not $github -or -not $quark) { throw 'Migration dialog must show both current download copy buttons' }
+ $githubUrl='https://github.com/CLICGGER-TYPES/piggy/releases/latest'
+ $quarkUrl='https://pan.quark.cn/s/2c97245679ad'
+ $githubCopy=Copy-MigrationAddress $ProcessId $github $githubUrl 'GitHub Releases，手动复制地址'
+ $quarkCopy=Copy-MigrationAddress $ProcessId $quark $quarkUrl '夸克网盘，手动复制地址'
+ $close=Wait-Until { Find-GameButton $ProcessId '^关闭$' } 'migration dialog close button'
+ Click-Element $close
+ Wait-Until { -not (Find-GameButton $ProcessId '^复制GitHub Releases$') -and -not (Find-GameButton $ProcessId '^复制夸克网盘$') } 'migration dialog closed with native mouse' 10 | Out-Null
+ [void]$Results.Add(@{case='piggy migration notice';profile=$ProfileCase;githubLatest=$githubCopy;quark=$quarkCopy;nativeMouseClose=$true})
+ return $true
+}
 function Open-GameMenu($Root) {
+ [void](Dismiss-MigrationNotice $Root.Current.ProcessId 'native app first open')
  # Hatching can leave the menu open; right-click would close that valid state.
  Start-Sleep -Milliseconds 300
  if (Find-GameButton $Root.Current.ProcessId '^第 [0-9]+ 页$|拆开纸盒') { return }
@@ -186,6 +223,7 @@ function Open-GameMenu($Root) {
  # Stage scene includes the name bar; the pig remains at its lower-right.
  Mouse-Point ([int]($r.Right-[Math]::Min(33,$r.Width/2))) ([int]($r.Bottom-[Math]::Min(33,$r.Height/2))) $true
  Start-Sleep -Milliseconds 1000
+ [void](Dismiss-MigrationNotice $Root.Current.ProcessId 'native app first open')
 }
 function Quit-Tile([int]$ProcessId) {
  $button=Find-GameButton $ProcessId '退出'
@@ -244,6 +282,9 @@ function Run-Game([string]$Name,[string]$UserProfile,[int]$Expected,[bool]$Fresh
  if($CheckIcons -and $Name -eq 'none'){Check-TrayIcon}
  if ($CheckExternal) {
   Click-Element (Wait-Until { Find-GameButton $script:Game.Id '设置' } 'settings tile')
+  $guide=Wait-Until { Find-GameButton $script:Game.Id '^查看迁移说明$' } 'settings migration guide entry'
+  Click-Element $guide
+  if (-not (Dismiss-MigrationNotice $script:Game.Id ($Name+' settings guide'))) { throw 'Settings migration guide did not open its dialog' }
   $back=Wait-Until { Find-GameButton $script:Game.Id '^‹$' } 'settings back button'
   $box=$back.Current.BoundingRectangle
   [void][PiggyNative]::SetCursorPos([int]($box.X+130),[int]($box.Y+180))
@@ -287,6 +328,9 @@ try {
  Install-Pick 'none' @()
  if($CheckIcons){Check-InstalledIcons; if($Portable){Check-ShellIcon 'portable' $Portable}}
  Run-Game 'none' $DataProfile 1
+ node (Join-Path $Repository 'apps/desktop/qa/seed-installer-profile.mjs') $StageProfile $Repository
+ if ($LASTEXITCODE -ne 0) { throw 'Stage first-open fixture seed failed' }
+ Run-Game 'stage-first-open' $StageProfile 1 $false $false 'stage'
  Install-Pick 'single' @('mine') $false $true
  Run-Game 'single' $DataProfile 2
  Install-Pick 'all' @('farm','mine','blindbox','gacha','pig-puzzle')
@@ -312,11 +356,13 @@ try {
  Run-Game 'fresh-hatch' $DefaultProfile 5 $true $true
  $before=Inventory $DataProfile
  $freshBefore=Inventory $DefaultProfile
+ $stageBefore=Inventory $StageProfile
  $uninstall=Start-Process (Join-Path $AppDir 'Uninstall dsh-piggy.exe') -ArgumentList "/S _?=$AppDir" -PassThru
  if (-not $uninstall.WaitForExit(60000)) { throw 'Uninstaller timed out' }
  Wait-Until { -not (Test-Path (Join-Path $AppDir 'dsh-piggy.exe')) } 'uninstalled executable removal' 30 | Out-Null
  if ($before -ne (Inventory $DataProfile)) { throw 'Uninstall changed personal save or extensions' }
  if ($freshBefore -ne (Inventory $DefaultProfile)) { throw 'Uninstall changed default-profile save or extensions' }
+ if ($stageBefore -ne (Inventory $StageProfile)) { throw 'Uninstall changed stage first-open profile save or extensions' }
  $Results.Add(@{case='uninstall';saveUntouched=$true;exitCode=$uninstall.ExitCode})
  if($Portable){Run-Game 'public-portable' $DataProfile 5 $false $false 'split' $false $Portable}
  @{ok=$true;cases=$Results;vm='GitHub windows-latest';input='native Win32 mouse';version='QA only, not published'} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Out 'report.json') -Encoding UTF8

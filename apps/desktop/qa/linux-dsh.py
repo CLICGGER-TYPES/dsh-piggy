@@ -227,8 +227,15 @@ def check_migration_notice(page, dismiss=True):
     text = dialog.inner_text()
     assert '桌面版已迁移到 piggy。' in text
     assert '先导出旧存档，再到新版「设置 → 存档同步」导入。旧版仍可使用。' in text
-    assert dialog.locator('a[href="https://github.com/CLICGGER-TYPES/piggy/releases/latest"]').count() == 1
-    assert dialog.locator('a[href="https://pan.quark.cn/s/2c97245679ad"]').count() == 1
+    github = 'https://github.com/CLICGGER-TYPES/piggy/releases/latest'
+    quark = 'https://pan.quark.cn/s/2c97245679ad'
+    # DSH shows real links; legacy desktop shells expose copy buttons because
+    # their external-navigation API is unavailable. Both must carry the exact destinations.
+    if dialog.locator(f'a[href="{github}"]').count() == 1:
+        assert dialog.locator(f'a[href="{quark}"]').count() == 1
+    else:
+        assert dialog.locator(f'[data-piggy-migration-copy="{github}"]').count() == 1
+        assert dialog.locator(f'[data-piggy-migration-copy="{quark}"]').count() == 1
     if dismiss:
         click(page, '[data-external-action="dismiss"]')
         wait(lambda: not has(page, selector), 'migration notice closed with mouse')
@@ -280,6 +287,18 @@ def desktop_pages():
     return browser_pages(desktop_browser)
 
 
+def dismiss_desktop_migration_notice():
+    for candidate in desktop_pages():
+        deadline = time.monotonic() + 4
+        while has(candidate, '[data-external-dialog="migration"]') and not tappable(candidate, '[data-external-action="dismiss"]') and time.monotonic() < deadline:
+            time.sleep(.1)
+        if has(candidate, '[data-external-dialog="migration"]') and tappable(candidate, '[data-external-action="dismiss"]'):
+            assert check_migration_notice(candidate), 'desktop first-open migration note should be visible'
+            record('desktop first-open migration note inspected and dismissed', input='native XTest mouse')
+            return True
+    return False
+
+
 def desk_page(selector):
     def find():
         for page in desktop_pages():
@@ -294,9 +313,33 @@ def desk_page(selector):
 
 
 def desktop_menu():
+    # A fresh user-data profile opens the migration dialog over the desktop
+    # page. Inspect its addresses, dismiss it with the native mouse, then
+    # continue the existing menu flow without weakening its hit checks.
+    dismiss_desktop_migration_notice()
     page = desk_page('.dp-pig')
     if not any(has(p, '[data-home-dot]:visible, [data-home]:visible') for p in desktop_pages()):
         click(page, '.dp-pig', 3)
+    ready = {'page': None, 'stable': 0}
+
+    def menu_or_notice_ready():
+        for candidate in desktop_pages():
+            if has(candidate, '[data-external-dialog="migration"]') and tappable(candidate, '[data-external-action="dismiss"]'):
+                return ('migration', candidate)
+            if tappable(candidate, '.dp-content'):
+                if ready['page'] is candidate:
+                    ready['stable'] += 1
+                else:
+                    ready['page'] = candidate
+                    ready['stable'] = 1
+                if ready['stable'] >= 3:
+                    return ('content', candidate)
+        return None
+
+    # Rendering the split panel is asynchronous. Wait for the modal or a
+    # content surface that remains genuinely hittable across several polls.
+    wait(menu_or_notice_ready, 'desktop migration dialog or stable menu content')
+    dismiss_desktop_migration_notice()
     return desk_page('.dp-content')
 
 
@@ -315,6 +358,7 @@ def start_game(mode, use_default=False, data_profile=None, port=9412, label=None
                       '--remote-debugging-port=' + str(port), '--window-mode=' + mode],
                      'appimage-' + mode + '.log', game_env)
     desktop_browser = wait(lambda: pw.chromium.connect_over_cdp('http://127.0.0.1:' + str(port)), 'AppImage CDP')
+    dismiss_desktop_migration_notice()
     pet = desk_page('.dp-pig')
     for p in desktop_pages():
         track(p, label or 'desktop-' + mode)
